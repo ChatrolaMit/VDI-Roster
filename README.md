@@ -1,36 +1,47 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# VDI Roster
 
-## Getting Started
+Staff roster website for Victoria Diagnostic Imaging. It replaces the roster
+spreadsheets, and the website is the master copy. No patient information is
+stored.
 
-First, run the development server:
+**Setup:** see [docs/SETUP.md](docs/SETUP.md).
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Stack
+
+Next.js 16 (App Router, Cache Components), TypeScript and Tailwind CSS 4, with
+MongoDB Atlas (Sydney) through Mongoose using strict schemas. Sign-in is Google
+via Auth.js v5. Tests run on Vitest against an in-memory MongoDB replica set.
+
+## How access is enforced
+
+MongoDB has no per-user security, so **every** read and write goes through the
+server:
+
+- `src/lib/permissions.ts` is the single place that decides who may do what. It
+  also trims each response down to what the role may see. For example, only
+  admins ever receive phone numbers.
+- `src/lib/services/*` is the only code that touches the database. Each function
+  calls the permissions module first.
+- Pages, server actions and `src/app/api/*` routes all go through the services.
+  The browser never connects to the database.
+- `src/lib/session.ts` reloads the signed-in person's staff record on every
+  request, so deactivating someone takes effect immediately.
+
+## Data rules
+
+- Times are stored in UTC. Each shift also stores its Melbourne date
+  (`localDate`). See `src/lib/time.ts` for the daylight saving handling.
+- Bookings run inside transactions. A per-person lock (`bookingVersion`) means two
+  admins saving at the same moment cannot double book anyone.
+- Imports never guess times and never merge similar names. Anything unclear goes to
+  **Needs review**.
+
+## Commands
+
 ```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+npm run db:local   # local MongoDB replica set (port 27027)
+npm run seed       # admin + sites + data/roster-seed.csv  (--reset to wipe dev db)
+npm run dev        # website on http://localhost:3000
+npm test           # automated tests
+npm run backup     # JSON backup of every collection
+```
