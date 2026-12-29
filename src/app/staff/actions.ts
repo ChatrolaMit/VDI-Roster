@@ -64,6 +64,8 @@ export async function saveStaffAction(_prev: StaffFormState, fd: FormData): Prom
     return { error: describeError(err).message, values };
   }
   revalidatePath("/staff");
+  if (id) revalidatePath(`/staff/${id}`);
+  revalidatePath("/profile");
   revalidatePath("/");
   redirect("/staff?saved=1");
 }
