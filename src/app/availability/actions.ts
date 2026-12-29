@@ -3,7 +3,14 @@
 import { refresh, revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { describeError } from "@/lib/errors";
-import { clearAvailability, getStaffAvailability, saveAvailability, type StaffAvailabilityView } from "@/lib/services/availability";
+import {
+  approveAllSubmittedAvailability,
+  clearAvailability,
+  getStaffAvailability,
+  saveAvailability,
+  setAvailabilityApproval,
+  type StaffAvailabilityView,
+} from "@/lib/services/availability";
 import { sendReceptionAvailabilityEmails, type ReceptionEmailSummary } from "@/lib/services/email";
 import { requireApiActor } from "@/lib/session";
 import { resolveAppBaseUrl } from "@/lib/url";
@@ -44,6 +51,42 @@ export async function clearAvailabilityAction(staffId: string, weekStart: string
     revalidatePath("/roster");
     refresh();
     return { ok: "Reset to default schedule.", view };
+  } catch (err) {
+    return { error: describeError(err).message };
+  }
+}
+
+export async function setAvailabilityApprovalAction(
+  staffId: string,
+  weekStart: string,
+  approved: boolean,
+): Promise<AvailabilityActionState> {
+  try {
+    const actor = await requireApiActor();
+    await setAvailabilityApproval(actor, staffId, weekStart, approved);
+    const view = await getStaffAvailability(actor, weekStart, staffId);
+    revalidatePath("/availability");
+    revalidatePath("/roster");
+    refresh();
+    return { ok: approved ? "Availability approved and locked." : "Availability unlocked for editing.", view };
+  } catch (err) {
+    return { error: describeError(err).message };
+  }
+}
+
+export async function approveAllAvailabilityAction(weekStart: string): Promise<AvailabilityActionState> {
+  try {
+    const actor = await requireApiActor();
+    const res = await approveAllSubmittedAvailability(actor, weekStart);
+    revalidatePath("/availability");
+    revalidatePath("/roster");
+    refresh();
+    return {
+      ok:
+        res.approvedCount > 0
+          ? `Approved and locked ${res.approvedCount} submitted availability response(s).`
+          : "All submitted responses are already approved.",
+    };
   } catch (err) {
     return { error: describeError(err).message };
   }

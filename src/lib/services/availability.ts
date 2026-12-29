@@ -2,8 +2,8 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { connectDb, withTransaction } from "../db";
 import { NotFoundError, UserError } from "../errors";
-import { Availability, EmailLog, LeaveRequest, Staff } from "../models";
-import { assert, can, type Actor } from "../permissions";
+import { Availability, EmailLog, LeaveRequest, Roster, Staff } from "../models";
+import { assert, can, isAdmin, type Actor } from "../permissions";
 import { addDays, isHHMM, mondayOf, parseAnyDate, type DayNumber } from "../time";
 import { audit } from "./audit";
 
@@ -106,6 +106,10 @@ export type StaffAvailabilityView = {
   clinicalDefault: boolean;
   weekStart: string;
   submitted: boolean;
+  approved: boolean;
+  approvedAt: string | null;
+  rosterLocked: boolean;
+  locked: boolean;
   maxDays: number | null;
   days: AvailabilityDayView[];
   note: string;
@@ -177,6 +181,15 @@ function datesOnLeave(weekStart: string, leaves: { startDate: string; endDate: s
   return dates;
 }
 
+async function isWeekRosterLocked(weekStart: string, session?: import("mongoose").ClientSession): Promise<boolean> {
+  const q = Roster.exists({
+    status: { $in: ["approved", "published"] },
+    $or: [{ startDate: weekStart }, { startDate: addDays(weekStart, -7), weeks: 2 }],
+  });
+  if (session) q.session(session);
+  return Boolean(await q);
+}
+
 /** Get one person's availability for a week (defaults to actor's own staffId). */
 export async function getStaffAvailability(
   actor: Actor,
@@ -192,7 +205,7 @@ export async function getStaffAvailability(
   const weekEnd = addDays(weekStart, 6);
   await connectDb();
 
-  const [staff, avail, leaves, emailLogs] = await Promise.all([
+  const [staff, avail, leaves, emailLogs, rosterLocked] = await Promise.all([
     Staff.findById(staffId, { name: 1, email: 1, access: 1, employmentType: 1, roles: 1, usualDays: 1 }).lean(),
     Availability.findOne({ staffId, weekStart }).lean(),
     LeaveRequest.find({
@@ -202,12 +215,15 @@ export async function getStaffAvailability(
       endDate: { $gte: weekStart },
     }).lean(),
     EmailLog.find({ kind: "availability", weekStart, staffId }, { status: 1, createdAt: 1 }).sort({ createdAt: -1 }).limit(1).lean(),
+    isWeekRosterLocked(weekStart),
   ]);
   if (!staff) throw new NotFoundError("Staff member");
 
   const roles = [...(staff.roles as string[])];
   const usualDays = (staff.usualDays ?? []).map((u) => ({ day: u.day as DayNumber, start: u.start, end: u.end }));
   const latestReq = emailLogs[0];
+  const submitted = Boolean(avail);
+  const approved = Boolean(avail?.approvedAt) || (submitted && rosterLocked);
   return {
     staffId: String(staff._id),
     name: staff.name,
@@ -217,7 +233,11 @@ export async function getStaffAvailability(
     roles,
     clinicalDefault: hasClinicalRole(roles),
     weekStart,
-    submitted: Boolean(avail),
+    submitted,
+    approved,
+    approvedAt: avail?.approvedAt ? new Date(avail.approvedAt).toISOString() : null,
+    rosterLocked,
+    locked: submitted && approved,
     maxDays: avail?.maxDays ?? null,
     days: normalizeDays(avail?.days, roles, usualDays, !avail),
     note: avail?.note ?? "",
@@ -239,7 +259,7 @@ export async function listWeekAvailability(
   const weekEnd = addDays(weekStart, 6);
   await connectDb();
 
-  const [staffDocs, availDocs, leaveDocs, emailLogs] = await Promise.all([
+  const [staffDocs, availDocs, leaveDocs, emailLogs, rosterLocked] = await Promise.all([
     Staff.find({ active: true }, { name: 1, email: 1, access: 1, employmentType: 1, roles: 1, usualDays: 1 }).sort({ name: 1 }).lean(),
     Availability.find({ weekStart }).lean(),
     LeaveRequest.find({
@@ -250,6 +270,7 @@ export async function listWeekAvailability(
     EmailLog.find({ kind: "availability", weekStart }, { staffId: 1, intendedFor: 1, status: 1, createdAt: 1 })
       .sort({ createdAt: -1 })
       .lean(),
+    isWeekRosterLocked(weekStart),
   ]);
 
   const availByStaff = new Map(availDocs.map((a) => [String(a.staffId), a]));
@@ -286,6 +307,8 @@ export async function listWeekAvailability(
     if (roles.includes("Receptionist") && s.access !== "admin" && !isFullTime) {
       receptionRows.push({ name: s.name, requested: Boolean(reqInfo), submitted: Boolean(avail) });
     }
+    const submitted = Boolean(avail);
+    const approved = Boolean(avail?.approvedAt) || (submitted && rosterLocked);
     return {
       staffId: id,
       name: s.name,
@@ -295,7 +318,11 @@ export async function listWeekAvailability(
       roles,
       clinicalDefault,
       weekStart,
-      submitted: Boolean(avail),
+      submitted,
+      approved,
+      approvedAt: avail?.approvedAt ? new Date(avail.approvedAt).toISOString() : null,
+      rosterLocked,
+      locked: submitted && approved,
       maxDays: avail?.maxDays ?? null,
       days: normalizeDays(avail?.days, roles, usualDays, !avail),
       note: avail?.note ?? "",
@@ -338,6 +365,11 @@ export async function saveAvailability(actor: Actor, input: z.input<typeof avail
     if (!staff) throw new NotFoundError("Staff member");
     if (!staff.active) throw new UserError("Inactive staff members cannot submit availability.");
 
+    const existing = await Availability.findOne({ staffId: staff._id, weekStart: data.weekStart }).session(session).lean();
+    if (!isAdmin(actor) && existing && (existing.approvedAt || (await isWeekRosterLocked(data.weekStart, session)))) {
+      throw new UserError("Your availability has already been approved and locked for this week. Contact your manager if anything urgent changes.");
+    }
+
     await Availability.updateOne(
       { staffId: staff._id, weekStart: data.weekStart },
       {
@@ -373,6 +405,10 @@ export async function clearAvailability(actor: Actor, staffId: string, weekStart
   return withTransaction(async (session) => {
     const staff = await Staff.findById(staffId, { name: 1 }).session(session).lean();
     if (!staff) throw new NotFoundError("Staff member");
+    const existing = await Availability.findOne({ staffId: staff._id, weekStart }).session(session).lean();
+    if (!isAdmin(actor) && existing && (existing.approvedAt || (await isWeekRosterLocked(weekStart, session)))) {
+      throw new UserError("Your availability has already been approved and locked for this week. Contact your manager if anything urgent changes.");
+    }
     await Availability.deleteOne({ staffId: staff._id, weekStart }, { session });
     await audit(
       actor,
@@ -384,5 +420,69 @@ export async function clearAvailability(actor: Actor, staffId: string, weekStart
       },
       session,
     );
+  });
+}
+
+/** Admin only: approve (lock) or unlock one person's submitted availability for a week. */
+export async function setAvailabilityApproval(
+  actor: Actor,
+  staffId: string,
+  weekStartInput: string,
+  approved: boolean,
+) {
+  assert(can.writeStaff(actor));
+  if (!Types.ObjectId.isValid(staffId)) throw new NotFoundError("Staff member");
+  const weekStart = mondayOf(parseAnyDate(weekStartInput));
+
+  return withTransaction(async (session) => {
+    const staff = await Staff.findById(staffId, { name: 1 }).session(session).lean();
+    if (!staff) throw new NotFoundError("Staff member");
+    const avail = await Availability.findOne({ staffId: staff._id, weekStart }).session(session);
+    if (!avail) throw new UserError(`${staff.name} has not submitted availability for this week yet.`);
+
+    avail.approvedAt = approved ? new Date() : null;
+    avail.approvedBy = approved && actor.staffId ? new Types.ObjectId(actor.staffId) : null;
+    await avail.save({ session });
+
+    await audit(
+      actor,
+      {
+        action: approved ? "availability-approve" : "availability-unlock",
+        entity: "staff",
+        entityId: staff._id,
+        summary: `${approved ? "Approved and locked" : "Unlocked"} ${staff.name}'s availability for week of ${weekStart}`,
+      },
+      session,
+    );
+  });
+}
+
+/** Admin only: approve (lock) all submitted availability entries for a week. */
+export async function approveAllSubmittedAvailability(actor: Actor, weekStartInput: string) {
+  assert(can.writeStaff(actor));
+  const weekStart = mondayOf(parseAnyDate(weekStartInput));
+
+  return withTransaction(async (session) => {
+    const now = new Date();
+    const res = await Availability.updateMany(
+      { weekStart, approvedAt: null },
+      {
+        $set: {
+          approvedAt: now,
+          approvedBy: actor.staffId ? new Types.ObjectId(actor.staffId) : null,
+        },
+      },
+      { session },
+    );
+    await audit(
+      actor,
+      {
+        action: "availability-approve-all",
+        entity: "staff",
+        summary: `Approved ${res.modifiedCount} submitted availability response(s) for week of ${weekStart}`,
+      },
+      session,
+    );
+    return { approvedCount: res.modifiedCount };
   });
 }

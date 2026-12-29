@@ -2,7 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { approveRoster, checkRoster, publishRoster, warningKey } from "@/lib/services/workflow";
 import { emailRosterToAllStaff } from "@/lib/services/notify";
 import { EmailLog, LeaveRequest, Shift } from "@/lib/models";
-import { clearAvailability, getStaffAvailability, listWeekAvailability, saveAvailability } from "@/lib/services/availability";
+import {
+  approveAllSubmittedAvailability,
+  clearAvailability,
+  getStaffAvailability,
+  listWeekAvailability,
+  saveAvailability,
+  setAvailabilityApproval,
+} from "@/lib/services/availability";
 import { getAvailabilityDeadline, sendReceptionAvailabilityEmails } from "@/lib/services/email";
 import {
   autoAssignRoster,
@@ -1092,6 +1099,90 @@ describe("roster planning, auto-assignment, and site changes", () => {
         note: "",
       }),
     ).rejects.toThrow(/within the roster/);
+  });
+
+  it("allows editing submitted availability until approved or roster is approved/published, then locks for staff", async () => {
+    const admin = actorFor(await makeStaff({ name: "Admin", access: "admin", roles: ["Receptionist"] }));
+    const site = await makeSite({
+      name: "Carrum Downs",
+      hours: [{ day: 1, open: "08:30", close: "17:30" }],
+    });
+    const recDoc = await makeStaff({ name: "Kiran", roles: ["Receptionist"] });
+    const kiran = actorFor(recDoc);
+    const week = "2027-02-08";
+
+    await saveAvailability(kiran, {
+      weekStart: week,
+      maxDays: 3,
+      days: [{ day: 1, available: true, start: "08:30", end: "17:00" }],
+      note: "First draft",
+    });
+
+    // Not approved yet -> staff can still modify it.
+    let view = await getStaffAvailability(kiran, week);
+    expect(view.submitted).toBe(true);
+    expect(view.approved).toBe(false);
+    expect(view.locked).toBe(false);
+
+    await saveAvailability(kiran, {
+      weekStart: week,
+      maxDays: 4,
+      days: [
+        { day: 1, available: true, start: "08:30", end: "17:00" },
+        { day: 2, available: true, start: "09:00", end: "17:30" },
+      ],
+      note: "Updated before approval",
+    });
+
+    // Admin approves & locks it -> staff can no longer change or reset it.
+    await setAvailabilityApproval(admin, String(recDoc._id), week, true);
+    view = await getStaffAvailability(kiran, week);
+    expect(view.approved).toBe(true);
+    expect(view.locked).toBe(true);
+
+    await expect(
+      saveAvailability(kiran, {
+        weekStart: week,
+        maxDays: 1,
+        days: [{ day: 1, available: true, start: "09:00", end: "13:00" }],
+        note: "Should fail",
+      }),
+    ).rejects.toThrow(/approved and locked/);
+    await expect(clearAvailability(kiran, String(recDoc._id), week)).rejects.toThrow(/approved and locked/);
+
+    // Non-admin cannot unlock or approve.
+    await expect(setAvailabilityApproval(kiran, String(recDoc._id), week, false)).rejects.toThrow(/permission/);
+    await expect(approveAllSubmittedAvailability(kiran, week)).rejects.toThrow(/permission/);
+
+    // Admin unlocks -> staff can edit again.
+    await setAvailabilityApproval(admin, String(recDoc._id), week, false);
+    view = await getStaffAvailability(kiran, week);
+    expect(view.locked).toBe(false);
+
+    await saveAvailability(kiran, {
+      weekStart: week,
+      maxDays: 2,
+      days: [{ day: 1, available: true, start: "08:30", end: "17:30" }],
+      note: "Unlocked change",
+    });
+
+    // Once the week's roster is approved, staff availability locks automatically even without explicit approve click.
+    const rosterId = await createOrOpenWeekRoster(admin, week);
+    await saveRosterPlan(
+      admin,
+      rosterId,
+      [{ siteId: String(site._id), localDate: week, working: true, requirements: [{ role: "Receptionist", count: 1 }] }],
+      { syncSlots: true },
+    );
+    await autoAssignRoster(admin, rosterId);
+    const checked = await checkRoster(admin, rosterId);
+    expect(checked.blockers).toEqual([]);
+    await approveRoster(admin, rosterId);
+
+    view = await getStaffAvailability(kiran, week);
+    expect(view.rosterLocked).toBe(true);
+    expect(view.locked).toBe(true);
+    await expect(clearAvailability(kiran, String(recDoc._id), week)).rejects.toThrow(/approved and locked/);
   });
 
   it("blocks non-admins from reading draft rosters or modifying shifts", async () => {

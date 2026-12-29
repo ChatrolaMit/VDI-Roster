@@ -4,7 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Alert, Badge, Button, Card, RoleTag } from "@/components/ui";
-import { sendReceptionAvailabilityEmailsAction, type AvailabilityActionState } from "@/app/availability/actions";
+import {
+  approveAllAvailabilityAction,
+  sendReceptionAvailabilityEmailsAction,
+  setAvailabilityApprovalAction,
+  type AvailabilityActionState,
+} from "@/app/availability/actions";
 import type { ReceptionAvailabilitySummary, StaffAvailabilityView } from "@/lib/services/availability";
 import { addDays, DAY_SHORT, formatDate, formatTime, type DayNumber } from "@/lib/time";
 
@@ -81,6 +86,24 @@ export function AvailabilityRequestsPanel({
     });
   };
 
+  const toggleApproval = (staffId: string, approved: boolean) => {
+    start(async () => {
+      const res = await setAvailabilityApprovalAction(staffId, weekStart, approved);
+      setActionResult(res);
+      router.refresh();
+    });
+  };
+
+  const approveAll = () => {
+    start(async () => {
+      const res = await approveAllAvailabilityAction(weekStart);
+      setActionResult(res);
+      router.refresh();
+    });
+  };
+
+  const unapprovedSubmittedCount = respondedPeople.filter((p) => !p.approved).length;
+
   return (
     <Card className="space-y-4 border-brand-200 bg-brand-50/20">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -152,6 +175,11 @@ export function AvailabilityRequestsPanel({
         {pendingPeople.length > 0 && (
           <Button kind="secondary" disabled={pending} onClick={() => sendAll(true)}>
             Send reminder to pending ({pendingPeople.length})
+          </Button>
+        )}
+        {unapprovedSubmittedCount > 0 && (
+          <Button kind="secondary" disabled={pending} onClick={approveAll}>
+            Approve all submitted ({unapprovedSubmittedCount})
           </Button>
         )}
         <Button kind="secondary" disabled={pending} onClick={() => router.refresh()}>
@@ -270,8 +298,10 @@ export function AvailabilityRequestsPanel({
                           <div className="flex flex-col items-start gap-1">
                             {isFullTime && !person.submitted ? (
                               <Badge tone="info">Full-time (fixed)</Badge>
+                            ) : person.submitted && person.approved ? (
+                              <Badge tone="ok">✓ Approved · Locked</Badge>
                             ) : person.submitted ? (
-                              <Badge tone="ok">✓ Submitted</Badge>
+                              <Badge tone="info">✓ Submitted</Badge>
                             ) : (
                               <Badge tone="warn">! Not submitted</Badge>
                             )}
@@ -337,6 +367,16 @@ export function AvailabilityRequestsPanel({
 
                         <td className="px-3 py-2.5 text-right align-middle">
                           <div className="flex flex-col items-end gap-1.5">
+                            {person.submitted && !person.rosterLocked && (
+                              <Button
+                                kind={person.approved ? "secondary" : "primary"}
+                                className="min-h-7 whitespace-nowrap px-2.5 py-1 text-xs"
+                                disabled={pending}
+                                onClick={() => toggleApproval(person.staffId, !person.approved)}
+                              >
+                                {person.approved ? "Unlock" : "Approve"}
+                              </Button>
+                            )}
                             {!isFullTime && (
                               <Button
                                 kind="secondary"

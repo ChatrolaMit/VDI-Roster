@@ -5,25 +5,31 @@ import { useState, useTransition } from "react";
 import { Alert, Badge, Button, Card, RoleTag, inputCls } from "@/components/ui";
 import type { ReceptionAvailabilitySummary, StaffAvailabilityView } from "@/lib/services/availability";
 import type { AvailabilityDeadline } from "@/lib/services/email";
-import { addDays, DAY_NAMES, DAY_SHORT, formatDate, formatTime, type DayNumber } from "@/lib/time";
+import { addDays, DAY_SHORT, formatDate, formatTime, type DayNumber } from "@/lib/time";
 import {
   clearAvailabilityAction,
   saveAvailabilityAction,
   sendReceptionAvailabilityEmailsAction,
+  setAvailabilityApprovalAction,
   type AvailabilityActionState,
 } from "./actions";
 
 function statusBadge(person: StaffAvailabilityView) {
   if (person.submitted) {
+    if (person.approved) return <Badge tone="ok">Approved · Locked</Badge>;
     return person.clinicalDefault || person.usualDays.length > 0 ? (
-      <Badge tone="info">Week override</Badge>
+      <Badge tone="info">Submitted · Editable</Badge>
     ) : (
-      <Badge tone="ok">Submitted</Badge>
+      <Badge tone="info">Submitted</Badge>
     );
   }
   if (person.usualDays.length > 0) return <Badge tone="ok">Default hours</Badge>;
   if (person.clinicalDefault) return <Badge tone="ok">Every day</Badge>;
   return <Badge tone="warn">Pending</Badge>;
+}
+
+function compactTime(hhmm: string): string {
+  return formatTime(hhmm).replace(" ", "");
 }
 
 type RecentEmailItem = {
@@ -66,6 +72,8 @@ export function AvailabilityClient({
   const [maxDays, setMaxDays] = useState<number | null>(() => editing?.maxDays ?? null);
   const [days, setDays] = useState(() => editing?.days ?? []);
   const [note, setNote] = useState(() => editing?.note ?? "");
+  // Submitted availability starts in crisp summary view; unsubmitted starts open in the 7-day grid editor.
+  const [isEditingForm, setIsEditingForm] = useState<boolean>(() => !(editing?.submitted ?? false));
   const [result, setResult] = useState<AvailabilityActionState | null>(null);
   const [onlyPendingEmail, setOnlyPendingEmail] = useState(false);
   const [emailResult, setEmailResult] = useState<AvailabilityActionState | null>(null);
@@ -76,6 +84,7 @@ export function AvailabilityClient({
     setMaxDays(person.maxDays ?? null);
     setDays(person.days);
     setNote(person.note);
+    setIsEditingForm(!person.submitted);
     setResult(null);
   };
 
@@ -97,13 +106,39 @@ export function AvailabilityClient({
     setDays((prev) => prev.map((d) => (d.day === day ? { ...d, [field]: value || null } : d)));
   };
 
+  const applyWeekdaysPreset = () => {
+    if (!editing) return;
+    setDays((prev) =>
+      prev.map((d) => {
+        const dateIso = addDays(weekStart, d.day - 1);
+        if (editing.leaveDates.includes(dateIso)) return d;
+        const usual = editing.usualDays.find((u) => u.day === d.day);
+        if (d.day <= 5) {
+          return {
+            ...d,
+            available: true,
+            start: usual?.start ?? d.start ?? "08:30",
+            end: usual?.end ?? d.end ?? "17:30",
+          };
+        }
+        return { ...d, available: false };
+      }),
+    );
+  };
+
+  const clearAllDays = () => {
+    setDays((prev) => prev.map((d) => ({ ...d, available: false })));
+  };
+
   const requiresMaxDays =
     editing != null &&
     editing.employmentType !== "full_time" &&
     (!isAdmin || !editing.clinicalDefault);
 
+  const isLockedForViewer = Boolean(editing?.locked && !isAdmin);
+
   const save = () => {
-    if (!editing) return;
+    if (!editing || isLockedForViewer) return;
     if (requiresMaxDays && maxDays === null) {
       setResult({
         error: "Please select the maximum number of days you can work this week (0–7, e.g. for visa restrictions).",
@@ -123,13 +158,14 @@ export function AvailabilityClient({
         setMaxDays(res.view.maxDays ?? null);
         setDays(res.view.days);
         setNote(res.view.note);
+        setIsEditingForm(false);
       }
       setResult(res);
     });
   };
 
   const resetToDefault = () => {
-    if (!editing) return;
+    if (!editing || isLockedForViewer) return;
     start(async () => {
       const res = await clearAvailabilityAction(editing.staffId, weekStart);
       if (res.view) {
@@ -137,6 +173,22 @@ export function AvailabilityClient({
         setMaxDays(res.view.maxDays ?? null);
         setDays(res.view.days);
         setNote(res.view.note);
+        setIsEditingForm(true);
+      }
+      setResult(res);
+    });
+  };
+
+  const toggleApproval = (approved: boolean) => {
+    if (!editing || !isAdmin) return;
+    start(async () => {
+      const res = await setAvailabilityApprovalAction(editing.staffId, weekStart, approved);
+      if (res.view) {
+        setEditing(res.view);
+        setMaxDays(res.view.maxDays ?? null);
+        setDays(res.view.days);
+        setNote(res.view.note);
+        if (approved) setIsEditingForm(false);
       }
       setResult(res);
     });
@@ -151,56 +203,56 @@ export function AvailabilityClient({
 
   const prevWeek = addDays(weekStart, -7);
   const nextWeek = addDays(weekStart, 7);
+  const selectedDayCount = days.filter((d) => d.available && !editing?.leaveDates.includes(addDays(weekStart, d.day - 1))).length;
 
   return (
-    <div className="space-y-6">
-      <Card className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-sm text-slate-600">Selected week (Monday start)</p>
-          <p className="text-lg font-semibold text-brand-900">
-            Week of {formatDate(weekStart)} – {formatDate(addDays(weekStart, 6))}
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-            <span>Submission deadline: <strong>{deadline.label}</strong></span>
+    <div className="space-y-4">
+      {/* Compact Week Bar */}
+      <Card className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <div>
+            <p className="text-xs font-medium text-slate-500">Selected week</p>
+            <p className="text-base font-semibold text-brand-900">
+              {formatDate(weekStart)} – {formatDate(addDays(weekStart, 6))}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <span>Due <strong>{deadline.label}</strong></span>
             {deadline.passed ? <Badge tone="warn">Deadline passed</Badge> : <Badge tone="ok">Open</Badge>}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link
             href={`/availability?week=${prevWeek}`}
-            className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
+            className="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
           >
-            ← Previous week
+            ← Prev week
           </Link>
           <Link
             href={`/availability?week=${nextWeek}`}
-            className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
+            className="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
           >
             Next week →
           </Link>
           {isAdmin && (
             <Link
               href={`/roster?week=${weekStart}`}
-              className="inline-flex min-h-10 items-center rounded-lg bg-brand-700 px-4 py-2 text-sm font-medium text-white hover:bg-brand-800"
+              className="inline-flex min-h-9 items-center rounded-lg bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-800"
             >
-              Open roster for this week
+              Open roster
             </Link>
           )}
         </div>
       </Card>
 
       {isAdmin && (
-        <Card className="space-y-3 border-brand-200 bg-brand-50/30">
+        <Card className="space-y-3 border-brand-200 bg-brand-50/30 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-brand-900">Request reception availability by email</h2>
-              <p className="text-sm text-slate-700">
-                Send one-click availability reminders to active receptionists with a link to this week (due{" "}
-                <strong>{deadline.label}</strong>).
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              <h2 className="text-base font-semibold text-brand-900">Request reception availability by email</h2>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                 <Badge tone={receptionSummary.requestedCount > 0 ? "info" : "muted"}>
-                  {receptionSummary.requestedCount}/{receptionSummary.totalReceptionists} receptionists requested
+                  {receptionSummary.requestedCount}/{receptionSummary.totalReceptionists} emailed
                 </Badge>
                 <Badge
                   tone={
@@ -213,9 +265,7 @@ export function AvailabilityClient({
                   {receptionSummary.respondedCount}/{receptionSummary.totalReceptionists} responded
                 </Badge>
                 {receptionSummary.pendingNames.length > 0 && (
-                  <span className="text-slate-600">
-                    Waiting on: {receptionSummary.pendingNames.join(", ")}
-                  </span>
+                  <span className="text-slate-600">Waiting on: {receptionSummary.pendingNames.join(", ")}</span>
                 )}
               </div>
             </div>
@@ -227,7 +277,7 @@ export function AvailabilityClient({
                   onChange={(e) => setOnlyPendingEmail(e.target.checked)}
                   className="h-4 w-4"
                 />
-                Only pending receptionists
+                Only pending
               </label>
               <Button disabled={pending} onClick={sendReceptionEmails}>
                 {pending ? "Sending…" : "Email all receptionists"}
@@ -269,131 +319,271 @@ export function AvailabilityClient({
 
       {editing ? (
         <Card className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-lg font-semibold">
-                {isAdmin && editing.staffId !== initialMine?.staffId
-                  ? `Editing schedule / availability: ${editing.name}`
-                  : editing.clinicalDefault
-                    ? "Your default schedule for this week"
-                    : "Your availability"}
-              </h2>
-              <p className="text-sm text-slate-600">
-                {editing.usualDays.length > 0
-                  ? "Default working days and hours from the staff list are active automatically. Change a day here only if this week differs."
-                  : editing.clinicalDefault
-                    ? "Radiographers and sonographers without fixed default days are treated as working every day. Change a day here only if this week differs."
-                    : "Tick each day you can work. Default hours (8:30 am – 5:30 pm) are pre-filled—adjust or clear for full-day availability."}
+          {/* Card Header: Who, Status Badge, and Action Toggle */}
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-semibold text-brand-900">
+                  {isAdmin && editing.staffId !== initialMine?.staffId
+                    ? `Availability · ${editing.name}`
+                    : editing.submitted
+                      ? "Your submitted availability"
+                      : editing.clinicalDefault
+                        ? "Your weekly schedule"
+                        : "Submit your availability"}
+                </h2>
+                {statusBadge(editing)}
+                {editing.roles.map((r) => (
+                  <RoleTag key={r} role={r} full />
+                ))}
+              </div>
+              <p className="text-xs text-slate-600">
+                {isLockedForViewer
+                  ? editing.rosterLocked
+                    ? "This week's roster is already approved/published. Availability is locked — contact your manager if an urgent change is needed."
+                    : "Your submitted availability has been approved and locked by your manager. You can no longer change it here."
+                  : editing.submitted
+                    ? "Already submitted. You can review your days below or update them before your manager approves."
+                    : editing.usualDays.length > 0
+                      ? "Your default pattern is pre-filled. Save changes only if this week differs."
+                      : editing.clinicalDefault
+                        ? "Clinical default is active every day unless you save a week change."
+                        : "Choose your max days and toggle which days & hours you can work this week."}
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              {editing.roles.map((r) => (
-                <RoleTag key={r} role={r} full />
-              ))}
-              {statusBadge(editing)}
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && editing.submitted && (
+                <Button
+                  kind={editing.approved ? "secondary" : "primary"}
+                  className="min-h-9 px-3 py-1.5 text-xs"
+                  disabled={pending || editing.rosterLocked}
+                  onClick={() => toggleApproval(!editing.approved)}
+                  title={editing.rosterLocked ? "Locked automatically because roster is approved/published" : undefined}
+                >
+                  {editing.approved ? "Unlock for staff" : "Approve & lock"}
+                </Button>
+              )}
+              {editing.submitted && !isLockedForViewer && !isEditingForm && (
+                <Button kind="secondary" className="min-h-9 px-3 py-1.5 text-sm" onClick={() => setIsEditingForm(true)}>
+                  Change availability
+                </Button>
+              )}
+              {editing.submitted && isEditingForm && (
+                <Button
+                  kind="secondary"
+                  className="min-h-9 px-3 py-1.5 text-sm"
+                  onClick={() => {
+                    setMaxDays(editing.maxDays ?? null);
+                    setDays(editing.days);
+                    setNote(editing.note);
+                    setIsEditingForm(false);
+                    setResult(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+              )}
             </div>
           </div>
 
           {result && <Alert tone={result.error ? "bad" : "ok"}>{result.error ?? result.ok}</Alert>}
 
-          <div className="rounded-lg border border-brand-200 bg-brand-50/40 p-3">
-            <label className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <span className="text-sm font-medium text-slate-900">
-                  Maximum number of days you can work this week{requiresMaxDays ? " *" : ""}
+          {/* READ-ONLY / SUBMITTED SUMMARY VIEW (compact 7-day horizontal grid, no scrolling!) */}
+          {editing.submitted && (!isEditingForm || isLockedForViewer) ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm">
+                <span>
+                  <span className="text-slate-600">Max days:</span>{" "}
+                  <strong className="text-brand-900">
+                    {editing.maxDays === null
+                      ? "Any selected day"
+                      : editing.maxDays === 0
+                        ? "0 days (unavailable)"
+                        : `Up to ${editing.maxDays} day${editing.maxDays === 1 ? "" : "s"}`}
+                  </strong>
                 </span>
-                <p className="text-xs text-slate-600">
-                  {requiresMaxDays
-                    ? "Required (especially if you have visa work-day restrictions). Choose how many days max you can work, then tick your available days below."
-                    : "Optional limit on how many days auto-scheduling can assign this week."}
-                </p>
-              </div>
-              <select
-                aria-label="Number of days available to work"
-                required={requiresMaxDays}
-                value={maxDays === null ? "" : String(maxDays)}
-                onChange={(e) => setMaxDays(e.target.value === "" ? null : Number(e.target.value))}
-                className={`${inputCls} w-60 bg-white`}
-              >
-                <option value="">
-                  {requiresMaxDays ? "-- Select max days (required) --" : "Any checked day (no limit)"}
-                </option>
-                {[1, 2, 3, 4, 5, 6, 7, 0].map((n) => (
-                  <option key={n} value={n}>
-                    {n === 0 ? "0 days (unavailable all week)" : `Up to ${n} day${n === 1 ? "" : "s"}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="divide-y divide-slate-100">
-            {days.map((d) => {
-              const dateIso = addDays(weekStart, d.day - 1);
-              const onLeave = editing.leaveDates.includes(dateIso);
-              return (
-                <div key={d.day} className="flex flex-wrap items-center gap-3 py-2.5">
-                  <label className="flex w-44 items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={d.available}
-                      disabled={onLeave}
-                      onChange={(e) => toggleDay(d.day, e.target.checked)}
-                      className="h-5 w-5"
-                    />
-                    <span className="font-medium">
-                      {DAY_NAMES[d.day]} <span className="text-xs font-normal text-slate-500">{formatDate(dateIso).slice(0, 5)}</span>
+                <span className="text-slate-300">|</span>
+                <span>
+                  <span className="text-slate-600">Available days selected:</span>{" "}
+                  <strong className="text-slate-900">{selectedDayCount}</strong>
+                </span>
+                {editing.note && (
+                  <>
+                    <span className="text-slate-300">|</span>
+                    <span className="text-slate-700">
+                      <span className="text-slate-500">Note:</span> “{editing.note}”
                     </span>
-                  </label>
-                  {onLeave ? (
-                    <Badge tone="info">Approved leave</Badge>
-                  ) : d.available ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="time"
-                        value={d.start ?? ""}
-                        onChange={(e) => setTime(d.day, "start", e.target.value)}
-                        aria-label={`${DAY_NAMES[d.day]} available from`}
-                        className={`${inputCls} w-32`}
-                      />
-                      <span className="text-sm text-slate-500">to</span>
-                      <input
-                        type="time"
-                        value={d.end ?? ""}
-                        onChange={(e) => setTime(d.day, "end", e.target.value)}
-                        aria-label={`${DAY_NAMES[d.day]} available until`}
-                        className={`${inputCls} w-32`}
-                      />
-                      <span className="text-xs text-slate-500">(blank = full day)</span>
+                  </>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                {editing.days.map((d) => {
+                  const dateIso = addDays(weekStart, d.day - 1);
+                  const onLeave = editing.leaveDates.includes(dateIso);
+                  return (
+                    <div
+                      key={d.day}
+                      className={`flex flex-col justify-between rounded-lg border p-2.5 ${
+                        onLeave
+                          ? "border-blue-200 bg-blue-50/70"
+                          : d.available
+                            ? "border-emerald-200 bg-emerald-50/60"
+                            : "border-slate-200 bg-slate-50/60"
+                      }`}
+                    >
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-sm font-semibold text-slate-900">{DAY_SHORT[d.day]}</span>
+                        <span className="text-[11px] text-slate-500">{formatDate(dateIso).slice(0, 5)}</span>
+                      </div>
+                      <div className="mt-2">
+                        {onLeave ? (
+                          <span className="inline-block rounded bg-blue-100 px-1.5 py-0.5 text-xs font-semibold text-blue-800">
+                            Leave
+                          </span>
+                        ) : d.available ? (
+                          <span className="inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-semibold text-emerald-900">
+                            {d.start && d.end ? `${compactTime(d.start)}–${compactTime(d.end)}` : "All day"}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-400">Off</span>
+                        )}
+                      </div>
                     </div>
-                  ) : (
-                    <span className="text-sm text-slate-400">Unavailable</span>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* COMPACT 7-DAY EDITOR GRID (fits cleanly without long vertical scrolling) */
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-200 bg-brand-50/40 px-3.5 py-2.5">
+                <label className="flex flex-wrap items-center gap-3">
+                  <div>
+                    <span className="text-sm font-medium text-slate-900">
+                      Max days this week{requiresMaxDays ? " *" : ""}
+                    </span>
+                    <span className="block text-[11px] text-slate-600">
+                      {requiresMaxDays ? "Required (e.g. visa limit)" : "Optional weekly cap"}
+                    </span>
+                  </div>
+                  <select
+                    aria-label="Number of days available to work"
+                    required={requiresMaxDays}
+                    value={maxDays === null ? "" : String(maxDays)}
+                    onChange={(e) => setMaxDays(e.target.value === "" ? null : Number(e.target.value))}
+                    className={`${inputCls} w-56 bg-white py-1.5 text-sm`}
+                  >
+                    <option value="">
+                      {requiresMaxDays ? "-- Select max days --" : "No limit"}
+                    </option>
+                    {[1, 2, 3, 4, 5, 6, 7, 0].map((n) => (
+                      <option key={n} value={n}>
+                        {n === 0 ? "0 days (unavailable)" : `Up to ${n} day${n === 1 ? "" : "s"}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={applyWeekdaysPreset}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Mon–Fri 8:30–5:30
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearAllDays}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Clear all
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+                {days.map((d) => {
+                  const dateIso = addDays(weekStart, d.day - 1);
+                  const onLeave = editing.leaveDates.includes(dateIso);
+                  return (
+                    <div
+                      key={d.day}
+                      className={`flex flex-col justify-between rounded-lg border p-2.5 transition ${
+                        onLeave
+                          ? "border-blue-200 bg-blue-50/50"
+                          : d.available
+                            ? "border-emerald-300 bg-emerald-50/40"
+                            : "border-slate-200 bg-slate-50/60"
+                      }`}
+                    >
+                      <label className="flex cursor-pointer items-center justify-between gap-1">
+                        <span className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={d.available}
+                            disabled={onLeave}
+                            onChange={(e) => toggleDay(d.day, e.target.checked)}
+                            className="h-4 w-4 accent-brand-700"
+                          />
+                          <span className="text-sm font-semibold text-slate-900">{DAY_SHORT[d.day]}</span>
+                        </span>
+                        <span className="text-[11px] text-slate-500">{formatDate(dateIso).slice(0, 5)}</span>
+                      </label>
+
+                      {onLeave ? (
+                        <div className="mt-2">
+                          <Badge tone="info">Leave</Badge>
+                        </div>
+                      ) : d.available ? (
+                        <div className="mt-2 space-y-1.5">
+                          <input
+                            type="time"
+                            value={d.start ?? ""}
+                            onChange={(e) => setTime(d.day, "start", e.target.value)}
+                            aria-label={`${DAY_SHORT[d.day]} available from`}
+                            className="block w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-900"
+                          />
+                          <input
+                            type="time"
+                            value={d.end ?? ""}
+                            onChange={(e) => setTime(d.day, "end", e.target.value)}
+                            aria-label={`${DAY_SHORT[d.day]} available until`}
+                            className="block w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-900"
+                          />
+                        </div>
+                      ) : (
+                        <p className="mt-3 text-xs text-slate-400">Off</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-end gap-3 pt-1">
+                <label className="min-w-60 flex-1">
+                  <span className="block text-xs font-medium text-slate-700">Notes (optional)</span>
+                  <input
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="e.g. Available after 10am Wednesday"
+                    className={`${inputCls} mt-1 py-1.5 text-sm`}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={pending} onClick={save}>
+                    {pending ? "Saving…" : editing.clinicalDefault ? "Save week change" : "Save availability"}
+                  </Button>
+                  {editing.submitted && (
+                    <Button kind="secondary" disabled={pending} onClick={resetToDefault}>
+                      Reset to default
+                    </Button>
                   )}
                 </div>
-              );
-            })}
-          </div>
-
-          <label className="block">
-            <span className="text-sm font-medium text-slate-800">Notes (optional)</span>
-            <input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Off Wednesday afternoon, or available after 10am"
-              className={`${inputCls} mt-1`}
-            />
-          </label>
-
-          <div className="flex flex-wrap gap-3">
-            <Button disabled={pending} onClick={save}>
-              {pending ? "Saving…" : editing.clinicalDefault ? "Save week change" : "Save availability"}
-            </Button>
-            {editing.submitted && (
-              <Button kind="secondary" disabled={pending} onClick={resetToDefault}>
-                Reset to default
-              </Button>
-            )}
-          </div>
+              </div>
+            </div>
+          )}
         </Card>
       ) : (
         <Alert tone="info">Your account is not linked to a staff profile.</Alert>
@@ -405,7 +595,7 @@ export function AvailabilityClient({
             <div>
               <h2 className="text-lg font-semibold">Team schedule &amp; availability</h2>
               <p className="text-sm text-slate-600">
-                Staff with default days &amp; hours on their profile stay active automatically unless you save a week override.
+                Approve submitted responses to lock them for staff, or click Edit to adjust on someone&apos;s behalf.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -429,7 +619,7 @@ export function AvailabilityClient({
               <thead className="bg-slate-50 text-slate-700">
                 <tr>
                   <th className="px-3 py-2 font-semibold">Staff</th>
-                  <th className="px-3 py-2 font-semibold">Source</th>
+                  <th className="px-3 py-2 font-semibold">Status</th>
                   {[1, 2, 3, 4, 5, 6, 7].map((d) => (
                     <th key={d} className="px-2 py-2 font-semibold">
                       {DAY_SHORT[d as DayNumber]}
@@ -476,7 +666,7 @@ export function AvailabilityClient({
                             <span className="text-slate-400">?</span>
                           ) : d.available ? (
                             <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-800">
-                              {d.start && d.end ? `${formatTime(d.start).replace(" ", "")}–${formatTime(d.end).replace(" ", "")}` : "Yes"}
+                              {d.start && d.end ? `${compactTime(d.start)}–${compactTime(d.end)}` : "Yes"}
                             </span>
                           ) : (
                             <span className="text-slate-400">No</span>

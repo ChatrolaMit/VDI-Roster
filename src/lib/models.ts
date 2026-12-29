@@ -284,6 +284,8 @@ const availabilitySchema = new Schema(
     days: { type: [availabilityDaySchema], default: [] },
     note: { type: String, trim: true, maxlength: 500, default: "" },
     updatedBy: { type: Schema.Types.ObjectId, ref: "Staff", default: null },
+    approvedAt: { type: Date, default: null },
+    approvedBy: { type: Schema.Types.ObjectId, ref: "Staff", default: null },
   },
   strict,
 );
