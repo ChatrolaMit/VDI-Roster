@@ -604,6 +604,20 @@ export async function saveRosterPlan(
             const del = await Shift.deleteMany({ _id: { $in: removable.map((s) => s._id) } }, { session });
             removedSlots += del.deletedCount;
           }
+          // When reducing Receptionist target from 2 down to 1, restore full site opening hours on a remaining unfilled slot.
+          if (role === "Receptionist" && target === 1 && windows[0]) {
+            const removedIds = new Set(removable.map((r) => String(r._id)));
+            const remaining = forRole.filter((s) => !removedIds.has(String(s._id)));
+            for (const s of remaining) {
+              if (s.status === "unfilled") {
+                await Shift.updateOne(
+                  { _id: s._id },
+                  { $set: { start: windows[0].start, end: windows[0].end } },
+                  { session },
+                );
+              }
+            }
+          }
         }
       }
     }
@@ -842,7 +856,7 @@ export async function autoAssignRoster(
     const publishedRosters = await Roster.find({ status: "published", _id: { $ne: roster._id } }, { _id: 1 })
       .session(session)
       .lean();
-    const staffDocs = await Staff.find({ active: true }, { name: 1, roles: 1, usualDays: 1 })
+    const staffDocs = await Staff.find({ active: true }, { name: 1, roles: 1, usualDays: 1, registrationExpiry: 1 })
       .sort({ name: 1 })
       .session(session)
       .lean();
@@ -922,6 +936,9 @@ export async function autoAssignRoster(
 
       for (const person of staffDocs) {
         if (!(person.roles as string[]).includes(shift.role)) continue;
+        if (hasClinicalRole([shift.role]) && person.registrationExpiry && person.registrationExpiry < shift.localDate) {
+          continue;
+        }
         const pid = String(person._id);
 
         const onLeave = (leavesByStaff.get(pid) ?? []).some((l) => l.startDate <= shift.localDate && shift.localDate <= l.endDate);

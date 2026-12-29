@@ -1015,6 +1015,85 @@ describe("roster planning, auto-assignment, and site changes", () => {
     expect(checked.warnings.some((w) => w.code === "over_max_days" && w.staffId === String(recOne._id))).toBe(true);
   });
 
+  it("skips clinicians with expired registration during auto-assign, restores full hours when reducing 2->1 receptionists, and rejects out-of-range dates in saveShift", async () => {
+    const admin = actorFor(await makeStaff({ name: "Admin", access: "admin", roles: ["Receptionist"] }));
+    const site = await makeSite({
+      name: "Carrum Downs",
+      hours: [{ day: 1, open: "08:30", close: "17:30" }],
+    });
+    const expiredRad = await makeStaff({
+      name: "Expired Rad",
+      roles: ["Radiographer"],
+      registrationExpiry: "2027-01-31",
+    });
+    const validRad = await makeStaff({
+      name: "Valid Rad",
+      roles: ["Radiographer"],
+      registrationExpiry: "2030-01-01",
+    });
+
+    const rosterId = await createOrOpenWeekRoster(admin, "2027-02-01");
+    await saveRosterPlan(
+      admin,
+      rosterId,
+      [
+        {
+          siteId: String(site._id),
+          localDate: "2027-02-01",
+          working: true,
+          requirements: [
+            { role: "Receptionist", count: 2 },
+            { role: "Radiographer", count: 1 },
+          ],
+        },
+      ],
+      { syncSlots: true },
+    );
+
+    // Reducing 2 -> 1 receptionists restores full 08:30-17:30 coverage.
+    await saveRosterPlan(
+      admin,
+      rosterId,
+      [
+        {
+          siteId: String(site._id),
+          localDate: "2027-02-01",
+          working: true,
+          requirements: [
+            { role: "Receptionist", count: 1 },
+            { role: "Radiographer", count: 1 },
+          ],
+        },
+      ],
+      { syncSlots: true },
+    );
+    const calBefore = await getRosterCalendar(admin, rosterId);
+    const recShift = calBefore.shifts.find((s) => s.role === "Receptionist" && s.localDate === "2027-02-01");
+    expect(`${recShift?.start}-${recShift?.end}`).toBe("08:30-17:30");
+
+    // Auto-assign skips expiredRad and picks validRad.
+    await autoAssignRoster(admin, rosterId);
+    const calAfter = await getRosterCalendar(admin, rosterId);
+    const radShift = calAfter.shifts.find((s) => s.role === "Radiographer" && s.localDate === "2027-02-01");
+    expect(radShift?.staffId).toBe(String(validRad._id));
+    expect(radShift?.staffId).not.toBe(String(expiredRad._id));
+
+    // saveShift rejects shift dates outside the roster's own week.
+    await expect(
+      saveShift(admin, {
+        rosterId,
+        siteId: String(site._id),
+        role: "Radiographer",
+        staffId: String(validRad._id),
+        status: "filled",
+        localDate: "2027-02-15",
+        start: "08:30",
+        end: "17:30",
+        note: "",
+      }),
+    ).rejects.toThrow(/within the roster/);
+  });
+
   it("blocks non-admins from reading draft rosters or modifying shifts", async () => {
     const admin = actorFor(await makeStaff({ name: "Admin", access: "admin", roles: ["Receptionist"] }));
     const worker = actorFor(await makeStaff({ name: "Worker", roles: ["Radiographer"] }));

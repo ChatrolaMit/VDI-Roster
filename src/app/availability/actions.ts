@@ -3,12 +3,17 @@
 import { refresh, revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { describeError } from "@/lib/errors";
-import { clearAvailability, saveAvailability } from "@/lib/services/availability";
+import { clearAvailability, getStaffAvailability, saveAvailability, type StaffAvailabilityView } from "@/lib/services/availability";
 import { sendReceptionAvailabilityEmails, type ReceptionEmailSummary } from "@/lib/services/email";
 import { requireApiActor } from "@/lib/session";
 import { resolveAppBaseUrl } from "@/lib/url";
 
-export type AvailabilityActionState = { error?: string; ok?: string; emailSummary?: ReceptionEmailSummary };
+export type AvailabilityActionState = {
+  error?: string;
+  ok?: string;
+  view?: StaffAvailabilityView;
+  emailSummary?: ReceptionEmailSummary;
+};
 
 export async function saveAvailabilityAction(input: {
   staffId?: string;
@@ -20,10 +25,11 @@ export async function saveAvailabilityAction(input: {
   try {
     const actor = await requireApiActor();
     await saveAvailability(actor, input);
+    const view = await getStaffAvailability(actor, input.weekStart, input.staffId);
     revalidatePath("/availability");
     revalidatePath("/roster");
     refresh();
-    return { ok: "Availability saved." };
+    return { ok: "Availability saved.", view };
   } catch (err) {
     return { error: describeError(err).message };
   }
@@ -33,10 +39,11 @@ export async function clearAvailabilityAction(staffId: string, weekStart: string
   try {
     const actor = await requireApiActor();
     await clearAvailability(actor, staffId, weekStart);
+    const view = await getStaffAvailability(actor, weekStart, staffId);
     revalidatePath("/availability");
     revalidatePath("/roster");
     refresh();
-    return { ok: "Reset to default schedule." };
+    return { ok: "Reset to default schedule.", view };
   } catch (err) {
     return { error: describeError(err).message };
   }

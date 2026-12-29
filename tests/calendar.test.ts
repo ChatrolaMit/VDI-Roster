@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { LeaveRequest, Shift } from "@/lib/models";
+import { saveAvailability } from "@/lib/services/availability";
 import { listShiftsInRange, moveShift, suggestStaffForShift } from "@/lib/services/calendar";
 import { getVersion } from "@/lib/services/history";
 import { shiftInstants, utcToMelbourne } from "@/lib/time";
@@ -70,6 +71,44 @@ describe("suggestions for an unfilled shift", () => {
     expect(list.map((x) => x.staffId)).not.toContain(String(expired._id));
     expect(list.map((x) => x.staffId)).toContain(String(other._id));
     expect(list.map((x) => x.staffId)).toContain(String(usual._id));
+  });
+
+  it("respects submitted maxDays and time-window constraints in suggestions", async () => {
+    const capped = await makeStaff({ name: "Capped", roles: ["Receptionist"] });
+    const narrow = await makeStaff({ name: "LateStart", roles: ["Receptionist"] });
+    const good = await makeStaff({ name: "FitAllDay", roles: ["Receptionist"] });
+
+    await saveAvailability(ctx.admin, {
+      staffId: String(capped._id),
+      weekStart: "2027-02-01",
+      maxDays: 1,
+      days: [
+        { day: 1, available: true, start: "08:30", end: "17:30" },
+        { day: 2, available: true, start: "08:30", end: "17:30" },
+      ],
+      note: "",
+    });
+    await saveAvailability(ctx.admin, {
+      staffId: String(narrow._id),
+      weekStart: "2027-02-01",
+      maxDays: 5,
+      days: [{ day: 2, available: true, start: "12:00", end: "17:30" }],
+      note: "",
+    });
+    await saveAvailability(ctx.admin, {
+      staffId: String(good._id),
+      weekStart: "2027-02-01",
+      maxDays: 5,
+      days: [{ day: 2, available: true, start: "08:30", end: "17:30" }],
+      note: "",
+    });
+
+    await add({ staffId: capped._id, role: "Receptionist", localDate: "2027-02-01" }); // already at 1-day limit
+    const openRec = await add({ staffId: null, role: "Receptionist", status: "unfilled", localDate: "2027-02-02" });
+    const list = await suggestStaffForShift(ctx.admin, String(openRec._id));
+    expect(list[0].name).toBe("FitAllDay");
+    expect(list.map((x) => x.name)).not.toContain("Capped");
+    expect(list.map((x) => x.name)).not.toContain("LateStart");
   });
 });
 

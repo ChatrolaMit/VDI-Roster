@@ -5,7 +5,7 @@ import { withTransaction } from "../db";
 import { ConflictError, NotFoundError, UserError } from "../errors";
 import { Roster, Shift, Site, Staff } from "../models";
 import { assert, can, type Actor } from "../permissions";
-import { formatDate, isHHMM, isIsoDate, shiftInstants, utcToMelbourne } from "../time";
+import { addDays, formatDate, isHHMM, isIsoDate, shiftInstants, utcToMelbourne } from "../time";
 import { audit } from "./audit";
 import { markRosterEdited } from "./roster-state";
 
@@ -115,6 +115,9 @@ export async function saveShift(actor: Actor, input: ShiftInput, shiftId?: strin
   return withTransaction(async (session) => {
     const roster = await Roster.findById(data.rosterId).session(session).lean();
     if (!roster) throw new NotFoundError("Roster");
+    if (data.localDate < roster.startDate || data.localDate > addDays(roster.startDate, (roster.weeks ?? 1) * 7 - 1)) {
+      throw new UserError("Shift date must be within the roster's dates.");
+    }
     const site = await Site.findById(data.siteId).session(session).lean();
     if (!site) throw new NotFoundError("Site");
 

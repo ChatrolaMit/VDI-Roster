@@ -118,6 +118,12 @@ export function AvailabilityClient({
         days,
         note,
       });
+      if (res.view) {
+        setEditing(res.view);
+        setMaxDays(res.view.maxDays ?? null);
+        setDays(res.view.days);
+        setNote(res.view.note);
+      }
       setResult(res);
     });
   };
@@ -126,6 +132,12 @@ export function AvailabilityClient({
     if (!editing) return;
     start(async () => {
       const res = await clearAvailabilityAction(editing.staffId, weekStart);
+      if (res.view) {
+        setEditing(res.view);
+        setMaxDays(res.view.maxDays ?? null);
+        setDays(res.view.days);
+        setNote(res.view.note);
+      }
       setResult(res);
     });
   };

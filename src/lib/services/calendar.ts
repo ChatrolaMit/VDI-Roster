@@ -120,6 +120,10 @@ export async function suggestStaffForShift(actor: Actor, shiftId: string, limit 
   }).lean();
   const onLeave = new Set(leave.map((l) => String(l.staffId)));
   const availBy = new Map(availability.map((a) => [String(a.staffId), a]));
+  const shiftTimes =
+    shift.start && shift.end
+      ? { start: utcToMelbourne(shift.start).time, end: utcToMelbourne(shift.end).time }
+      : null;
 
   const out: Suggestion[] = [];
   for (const p of candidates) {
@@ -129,14 +133,21 @@ export async function suggestStaffForShift(actor: Actor, shiftId: string, limit 
     const mine = weekShifts.filter((s) => String(s.staffId) === id);
     if (mine.some((s) => s.localDate === date && overlaps({ start: s.start ?? null, end: s.end ?? null }, { start: shift.start ?? null, end: shift.end ?? null }))) continue;
 
+    const availDoc = availBy.get(id);
+    const days = new Set(mine.map((s) => s.localDate));
+    if (availDoc?.maxDays != null && !days.has(date) && days.size >= availDoc.maxDays) continue;
+
     const resolved = resolveStaffDayAvailability({
       roles: p.roles as string[],
       day: dayOfWeek(date),
       usualDays: p.usualDays ?? [],
-      submittedDays: availBy.get(id)?.days,
+      submittedDays: availDoc?.days,
       onLeave: false,
     });
     if (resolved.status === "unavailable") continue;
+    if (shiftTimes && resolved.start && resolved.end) {
+      if (resolved.start > shiftTimes.start || resolved.end < shiftTimes.end) continue;
+    }
 
     const reasons: string[] = [];
     let score = 0;
@@ -156,7 +167,6 @@ export async function suggestStaffForShift(actor: Actor, shiftId: string, limit 
     } else if ((p.siteIds ?? []).length) {
       reasons.push("Not their usual site");
     }
-    const days = new Set(mine.map((s) => s.localDate));
     const hoursToday = mine.filter((s) => s.localDate === date).reduce((h, s) => (s.start && s.end ? h + minutesBetween(s.start, s.end) / 60 : h), 0);
     if (days.has(date)) {
       score -= 15;
