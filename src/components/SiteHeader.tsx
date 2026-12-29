@@ -6,6 +6,7 @@ import { ACCESS_LABELS } from "@/lib/constants";
 import { getActor } from "@/lib/session";
 import { isTestMode } from "@/lib/google";
 import { NavLinks, type NavItem } from "./NavLinks";
+import { StaffAvatar } from "./StaffAvatar";
 
 const hasLogo = fs.existsSync(path.join(process.cwd(), "public", "logo.png"));
 
@@ -13,7 +14,8 @@ export async function SiteHeader() {
   const actor = await getActor();
   const items: NavItem[] = [
     { href: "/", label: "Home" },
-    ...(actor ? [{ href: "/roster", label: "Roster" }, { href: "/availability", label: "Availability" }] : []),
+    ...(actor ? [{ href: "/roster", label: "Roster" }] : []),
+    ...(actor && actor.access !== "admin" ? [{ href: "/availability", label: "Availability" }] : []),
   ];
   if (actor?.access === "admin") {
     items.push(
@@ -45,9 +47,17 @@ export async function SiteHeader() {
         {actor && <NavLinks items={items} />}
         {actor && (
           <div className="ml-auto flex items-center gap-3 text-sm">
-            <span className="hidden sm:inline">
-              {actor.name} <span className="text-brand-100">· {ACCESS_LABELS[actor.access]}</span>
-            </span>
+            <Link
+              href="/profile"
+              aria-label="Open my profile"
+              className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-white/10"
+              title="Open my profile"
+            >
+              <StaffAvatar name={actor.name} image={actor.image} size="xs" />
+              <span className="hidden sm:inline">
+                {actor.name} <span className="text-brand-100">· {ACCESS_LABELS[actor.access]}</span>
+              </span>
+            </Link>
             <form
               action={async () => {
                 "use server";

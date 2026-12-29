@@ -55,6 +55,7 @@ const staffSchema = new Schema(
       match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Invalid email"],
     },
     phone: { type: String, trim: true, maxlength: 40, default: "" },
+    image: { type: String, maxlength: 550_000, default: "" },
     roles: {
       type: [{ type: String, enum: JOB_ROLES }],
       validate: { validator: (v: string[]) => v.length > 0, message: "Pick at least one role" },
@@ -373,7 +374,7 @@ const emailLogSchema = new Schema(
     /** The staff member the email was meant for (differs in test mode). */
     intendedFor: { type: String, default: "" },
     subject: { type: String, required: true },
-    kind: { type: String, enum: ["publish", "change", "cancel", "availability", "other"], required: true },
+    kind: { type: String, enum: ["publish", "change", "cancel", "availability", "onboarding", "other"], required: true },
     /** Makes roster emails idempotent: one per roster version per person. */
     key: { type: String, default: null },
     rosterId: { type: Schema.Types.ObjectId, ref: "Roster", default: null },
@@ -407,6 +408,52 @@ const auditSchema = new Schema(
 auditSchema.index({ createdAt: -1 });
 auditSchema.index({ entity: 1, entityId: 1 });
 
+const staffOnboardingSchema = new Schema(
+  {
+    staffId: { type: Schema.Types.ObjectId, ref: "Staff", required: true },
+    email: {
+      type: String,
+      required: true,
+      lowercase: true,
+      trim: true,
+      match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Invalid email"],
+    },
+    tokenHash: { type: String, required: true },
+    expiresAt: { type: Date, required: true },
+    status: { type: String, enum: ["pending", "submitted"], default: "pending", required: true },
+    sentAt: { type: Date, default: null },
+    submittedAt: { type: Date, default: null },
+    fullName: { type: String, trim: true, maxlength: 120, default: "" },
+    dateOfBirth: { type: String, validate: isoDate, default: null },
+    phone: { type: String, trim: true, maxlength: 40, default: "" },
+    image: { type: String, maxlength: 550_000, default: "" },
+    currentAddress: { type: String, trim: true, maxlength: 300, default: "" },
+    emergencyContactName: { type: String, trim: true, maxlength: 120, default: "" },
+    emergencyContactRelation: { type: String, trim: true, maxlength: 60, default: "" },
+    emergencyContactPhone: { type: String, trim: true, maxlength: 40, default: "" },
+    tfnEncrypted: { type: String, default: "" },
+    tfnLast3: { type: String, default: "" },
+    superFundName: { type: String, trim: true, maxlength: 120, default: "" },
+    superMemberNumber: { type: String, trim: true, maxlength: 80, default: "" },
+    bankName: { type: String, trim: true, maxlength: 100, default: "" },
+    bankAccountName: { type: String, trim: true, maxlength: 120, default: "" },
+    bankBsbEncrypted: { type: String, default: "" },
+    bankBsbLast3: { type: String, default: "" },
+    bankAccountEncrypted: { type: String, default: "" },
+    bankAccountLast3: { type: String, default: "" },
+    visaOrWorkRights: { type: String, trim: true, maxlength: 200, default: "" },
+    usualDays: { type: [usualDaySchema], default: [] },
+    registrationNumber: { type: String, trim: true, maxlength: 40, default: "" },
+    registrationExpiry: { type: String, validate: isoDate, default: null },
+    additionalInfo: { type: String, trim: true, maxlength: 1000, default: "" },
+  },
+  strict,
+);
+staffOnboardingSchema.index({ tokenHash: 1 }, { unique: true });
+staffOnboardingSchema.index({ staffId: 1 });
+staffOnboardingSchema.index({ email: 1 });
+staffOnboardingSchema.index({ createdAt: -1 });
+
 // ---------------------------------------------------------------- exports
 
 export const Staff = model("Staff", staffSchema, "staff");
@@ -421,6 +468,7 @@ export const SwapRequest = model("SwapRequest", swapSchema, "swapRequests");
 export const CalendarSync = model("CalendarSync", calendarSyncSchema, "calendarSync");
 export const EmailLog = model("EmailLog", emailLogSchema, "emailLog");
 export const AuditLog = model("AuditLog", auditSchema, "auditLog");
+export const StaffOnboarding = model("StaffOnboarding", staffOnboardingSchema, "staffOnboardings");
 
 export const ALL_MODELS = [
   Staff,
@@ -435,6 +483,7 @@ export const ALL_MODELS = [
   CalendarSync,
   EmailLog,
   AuditLog,
+  StaffOnboarding,
 ];
 
 export type StaffDoc = InferSchemaType<typeof staffSchema> & { _id: Types.ObjectId };

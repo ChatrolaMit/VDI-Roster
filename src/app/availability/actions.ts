@@ -6,6 +6,7 @@ import { describeError } from "@/lib/errors";
 import { clearAvailability, saveAvailability } from "@/lib/services/availability";
 import { sendReceptionAvailabilityEmails, type ReceptionEmailSummary } from "@/lib/services/email";
 import { requireApiActor } from "@/lib/session";
+import { resolveAppBaseUrl } from "@/lib/url";
 
 export type AvailabilityActionState = { error?: string; ok?: string; emailSummary?: ReceptionEmailSummary };
 
@@ -44,14 +45,18 @@ export async function clearAvailabilityAction(staffId: string, weekStart: string
 export async function sendReceptionAvailabilityEmailsAction(
   weekStart: string,
   onlyPending: boolean,
+  opts: { includeClinical?: boolean; staffIds?: string[] } = {},
 ): Promise<AvailabilityActionState> {
   try {
     const actor = await requireApiActor();
     const h = await headers();
-    const host = h.get("x-forwarded-host") || h.get("host");
-    const proto = h.get("x-forwarded-proto") || "http";
-    const baseUrl = host ? `${proto}://${host}` : undefined;
-    const summary = await sendReceptionAvailabilityEmails(actor, weekStart, { baseUrl, onlyPending });
+    const baseUrl = resolveAppBaseUrl(h);
+    const summary = await sendReceptionAvailabilityEmails(actor, weekStart, {
+      baseUrl,
+      onlyPending,
+      includeClinical: opts.includeClinical,
+      staffIds: opts.staffIds,
+    });
     revalidatePath("/availability");
     revalidatePath("/roster");
     refresh();

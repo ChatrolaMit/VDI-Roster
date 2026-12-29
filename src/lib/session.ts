@@ -18,12 +18,16 @@ export const getActor = cache(async (): Promise<Actor | null> => {
   const email = session?.user?.email?.toLowerCase();
   if (!email) return null;
   await connectDb();
-  const s = await Staff.findOne({ email, active: true }, { name: 1, email: 1, access: 1, managedSiteIds: 1 }).lean();
+  const s = await Staff.findOne(
+    { email, active: true },
+    { name: 1, email: 1, image: 1, access: 1, managedSiteIds: 1 },
+  ).lean();
   if (!s) return null;
   return {
     staffId: String(s._id),
     name: s.name,
     email: s.email,
+    image: s.image ?? "",
     access: s.access,
     managedSiteIds: (s.managedSiteIds ?? []).map(String),
   };

@@ -36,10 +36,12 @@ export function WeekSetupPanel({
   calendar,
   selectedSiteId,
   onClose,
+  onSavedNext,
 }: {
   calendar: RosterCalendarView;
   selectedSiteId: string;
-  onClose: () => void;
+  onClose?: () => void;
+  onSavedNext?: () => void;
 }) {
   const [draft, setDraft] = useState<DraftMap>(() => buildDraftMap(calendar.plans));
   const [showAllBranches, setShowAllBranches] = useState(true);
@@ -118,6 +120,9 @@ export function WeekSetupPanel({
     start(async () => {
       const res = await saveRosterPlanAction(calendar.roster.id, payload, syncSlots);
       setResult(res);
+      if (!res.error && syncSlots && onSavedNext) {
+        onSavedNext();
+      }
     });
   };
 
@@ -139,9 +144,11 @@ export function WeekSetupPanel({
               {showAllBranches ? "This branch only" : "Show all branches"}
             </Button>
           )}
-          <Button kind="secondary" onClick={onClose}>
-            Close setup
-          </Button>
+          {onClose && (
+            <Button kind="secondary" onClick={onClose}>
+              Close setup
+            </Button>
+          )}
         </div>
       </div>
 
@@ -215,13 +222,20 @@ export function WeekSetupPanel({
         </table>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={pending} onClick={() => submit(true)}>
-          {pending ? "Generating…" : "Save & generate shift slots"}
-        </Button>
-        <Button kind="secondary" disabled={pending} onClick={() => submit(false)}>
-          Save plan only
-        </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={pending} onClick={() => submit(true)}>
+            {pending ? "Saving…" : onSavedNext ? "Save & Next →" : "Save & generate shift slots"}
+          </Button>
+          <Button kind="secondary" disabled={pending} onClick={() => submit(false)}>
+            Save draft only
+          </Button>
+        </div>
+        {onSavedNext && (
+          <Button kind="secondary" disabled={pending} onClick={onSavedNext}>
+            Skip to Availability &amp; Emails →
+          </Button>
+        )}
       </div>
     </Card>
   );

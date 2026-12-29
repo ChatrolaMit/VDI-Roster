@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { Loading, PageHeader } from "@/components/ui";
+import { ButtonLink, Loading, PageHeader } from "@/components/ui";
 import { getStaffFull } from "@/lib/services/staff";
 import { listSites } from "@/lib/services/sites";
 import { guard } from "@/lib/page-guard";
@@ -21,9 +21,13 @@ async function Content({ params }: Pick<PageProps<"/staff/[id]">, "params">) {
   const actor = await requireActor();
   const { id } = await params;
   const [person, sites] = await guard(() => Promise.all([getStaffFull(actor, id), listSites(actor, { includeInactive: true })]));
+  const inviteHref = `/staff/onboarding?email=${encodeURIComponent(person.email)}&name=${encodeURIComponent(person.name)}`;
   return (
     <>
-      <PageHeader title={`Edit ${person.name}`} />
+      <PageHeader
+        title={`Edit ${person.name}`}
+        actions={<ButtonLink kind="secondary" href={inviteHref}>Send onboarding link</ButtonLink>}
+      />
       <StaffForm id={id} initial={staffValues(person)} sites={sites.map((s) => ({ id: s.id, name: s.name }))} />
     </>
   );

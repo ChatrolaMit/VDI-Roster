@@ -10,21 +10,24 @@ import type { VersionDetail } from "./history";
 
 const STATUS_LABEL: Record<string, string> = { filled: "Filled", unfilled: "Unfilled", unconfirmed: "Unconfirmed", closed: "Closed" };
 
+const safeCell = (val: string) => (/^[=+\-@\t\r]/.test(val) ? `'${val}` : val);
+
 const rows = (v: VersionDetail) =>
   v.shifts.map((s) => ({
     date: formatDate(s.localDate),
     day: DAY_SHORT[dayOfWeek(s.localDate)],
-    site: s.siteName,
+    site: safeCell(s.siteName),
     role: s.role,
-    person: s.status === "filled" ? s.staffName : "",
+    person: s.status === "filled" ? safeCell(s.staffName) : "",
     start: s.startLocal,
     end: s.endLocal,
     status: STATUS_LABEL[s.status] ?? s.status,
-    note: s.note,
+    note: safeCell(s.note),
   }));
 
 export function exportFileName(v: VersionDetail, ext: "xlsx" | "pdf") {
-  return `VDI roster ${v.startDate} v${v.version}.${ext}`;
+  const safeStart = v.startDate.replace(/[^0-9-]/g, "");
+  return `VDI roster ${safeStart} v${v.version}.${ext}`;
 }
 
 export async function versionToXlsx(v: VersionDetail): Promise<Buffer> {

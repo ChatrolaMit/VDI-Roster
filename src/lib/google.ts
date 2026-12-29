@@ -177,10 +177,12 @@ const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
 
 /** Send one email from the company account. */
 export async function sendViaGmail(msg: { to: string; subject: string; text: string; html: string }) {
+  if (/[\r\n]/.test(msg.to)) throw new Error("Invalid recipient address.");
+  const safeSubject = msg.subject.replace(/[\r\n]+/g, " ").trim();
   const boundary = `vdi_${Math.random().toString(36).slice(2)}`;
   const mime = [
-    `To: ${msg.to}`,
-    `Subject: =?UTF-8?B?${b64(msg.subject)}?=`,
+    `To: ${msg.to.trim()}`,
+    `Subject: =?UTF-8?B?${b64(safeSubject)}?=`,
     "MIME-Version: 1.0",
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
     "",

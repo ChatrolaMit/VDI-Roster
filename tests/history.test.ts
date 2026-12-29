@@ -152,7 +152,7 @@ describe("previous rosters", () => {
 });
 
 describe("who can see which published shifts", () => {
-  it("staff see their own shifts and colleagues at the same site that day; managers see their site", async () => {
+  it("staff see ONLY their own shifts (never colleagues); managers see their site", async () => {
     const r = await makeRoster({ startDate: "2027-02-01", name: "Week" });
     await shift(r._id, { localDate: "2027-02-01", note: "private note", noteReviewed: true }); // Rasha, Rowville Mon
     await shift(r._id, { localDate: "2027-02-01", staffId: ctx.ruby._id, role: "Receptionist" }); // Ruby, Rowville Mon
@@ -161,9 +161,9 @@ describe("who can see which published shifts", () => {
     await publish(String(r._id));
 
     const ruby = await getRosterCalendar(actorFor(ctx.ruby), String(r._id));
-    expect(ruby.shifts.map((s) => `${s.staffName}@${s.localDate}`).sort()).toEqual(["Rasha@2027-02-01", "Ruby@2027-02-01"]);
-    expect(ruby.shifts.find((s) => s.staffName === "Rasha")?.note).toBe("");
+    expect(ruby.shifts.map((s) => `${s.staffName}@${s.localDate}`)).toEqual(["Ruby@2027-02-01"]);
     expect(ruby.sites.map((s) => s.name)).toEqual(["Rowville"]);
+    expect(ruby.plans.every((p) => p.requirements.length === 0)).toBe(true);
     expect(ruby.staffOptions).toEqual([]);
 
     const mgr = await getRosterCalendar(actorFor(ctx.manager), String(r._id));
@@ -187,7 +187,7 @@ describe("unpublished edits", () => {
 
     await publish(String(r._id));
     const after = await getRosterCalendar(actorFor(ctx.ruby), String(r._id));
-    expect(after.shifts.map((x) => `${x.staffName} ${x.start}`).sort()).toEqual(["Rasha 08:30", "Ruby 10:00"]);
+    expect(after.shifts.map((x) => `${x.staffName} ${x.start}`)).toEqual(["Ruby 10:00"]);
   });
 });
 

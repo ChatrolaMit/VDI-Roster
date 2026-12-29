@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { Badge, Button, ButtonLink, Card, Loading, PageHeader, RoleTag, inputCls } from "@/components/ui";
-import { SHIFT_STATUS_LABELS } from "@/lib/constants";
+import { Badge, Button, ButtonLink, Card, Loading, PageHeader, inputCls } from "@/components/ui";
 import { guard } from "@/lib/page-guard";
 import { getVersion, listVersions } from "@/lib/services/history";
 import { requireActor } from "@/lib/session";
-import { DAY_SHORT, addDays, dayOfWeek, formatDate, mondayOf, todayInMelbourne, utcToMelbourne } from "@/lib/time";
+import { addDays, formatDate, mondayOf, todayInMelbourne, utcToMelbourne } from "@/lib/time";
 import { CopyForm } from "../CopyForm";
+import { VersionCalendarView } from "./VersionCalendarView";
 
 export const metadata = { title: "Published roster" };
 
@@ -37,6 +37,9 @@ async function Content({ params }: Pick<PageProps<"/rosters/[id]">, "params">) {
         }
         actions={
           <>
+            <ButtonLink href={`/roster?rosterId=${v.rosterId}`}>
+              Open in roster calendar
+            </ButtonLink>
             <ButtonLink kind="secondary" href={`/api/rosters/versions/${v.id}/export?format=xlsx`} prefetch={false}>
               Export Excel
             </ButtonLink>
@@ -89,43 +92,7 @@ async function Content({ params }: Pick<PageProps<"/rosters/[id]">, "params">) {
         </Card>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-        <table className="w-full min-w-[820px] text-left text-sm">
-          <caption className="sr-only">Shifts in this version</caption>
-          <thead className="bg-slate-50 text-slate-700">
-            <tr>
-              <th className="px-3 py-2 font-semibold">Date</th>
-              <th className="px-3 py-2 font-semibold">Site</th>
-              <th className="px-3 py-2 font-semibold">Role</th>
-              <th className="px-3 py-2 font-semibold">Person</th>
-              <th className="px-3 py-2 font-semibold">Time</th>
-              <th className="px-3 py-2 font-semibold">Status</th>
-              <th className="px-3 py-2 font-semibold">Note</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {v.shifts.map((s, i) => (
-              <tr key={i} className={i > 0 && v.shifts[i - 1].localDate !== s.localDate ? "border-t-2 border-slate-300" : ""}>
-                <td className="whitespace-nowrap px-3 py-2">
-                  {DAY_SHORT[dayOfWeek(s.localDate)]} {formatDate(s.localDate)}
-                </td>
-                <td className="px-3 py-2">{s.siteName}</td>
-                <td className="px-3 py-2">
-                  <RoleTag role={s.role} full />
-                </td>
-                <td className="px-3 py-2">{s.status === "filled" ? s.staffName : "—"}</td>
-                <td className="whitespace-nowrap px-3 py-2">{s.startLocal && s.endLocal ? `${s.startLocal}–${s.endLocal}` : "—"}</td>
-                <td className="px-3 py-2">
-                  <Badge tone={s.status === "filled" ? "ok" : s.status === "closed" ? "muted" : "warn"}>
-                    {SHIFT_STATUS_LABELS[s.status as keyof typeof SHIFT_STATUS_LABELS] ?? s.status}
-                  </Badge>
-                </td>
-                <td className="px-3 py-2 text-slate-600">{s.note}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <VersionCalendarView version={v} />
       <p className="mt-3 text-sm">
         <Link href="/rosters" className="underline">
           Back to previous rosters

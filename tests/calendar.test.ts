@@ -74,7 +74,7 @@ describe("suggestions for an unfilled shift", () => {
 });
 
 describe("range views", () => {
-  it("non-admins never see draft rosters or other sites", async () => {
+  it("staff only see their own published shifts and never drafts or colleagues", async () => {
     const me = await makeStaff({ name: "Me", roles: ["Receptionist"] });
     const mate = await makeStaff({ name: "Mate" });
     await add({ staffId: me._id, role: "Receptionist" }); // draft
@@ -83,7 +83,7 @@ describe("range views", () => {
     await add({ rosterId: ctx.published._id, staffId: mate._id, siteId: ctx.clyde._id, localDate: "2027-02-10" });
 
     const mine = await listShiftsInRange(actorFor(me), "2027-02-01", "2027-02-28");
-    expect(mine.map((s) => `${s.staffName}@${s.localDate}`).sort()).toEqual(["Mate@2027-02-09", "Me@2027-02-09"]);
+    expect(mine.map((s) => `${s.staffName}@${s.localDate}`)).toEqual(["Me@2027-02-09"]);
     const all = await listShiftsInRange(ctx.admin, "2027-02-01", "2027-02-28");
     expect(all).toHaveLength(4);
     expect(all.find((s) => s.rosterId === String(ctx.draft._id))?.rosterStatus).toBe("draft");

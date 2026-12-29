@@ -5,6 +5,7 @@ export type StaffFormValues = {
   name: string;
   email: string;
   phone: string;
+  image: string;
   roles: string[];
   access: string;
   siteIds: string[];
@@ -23,6 +24,7 @@ export function emptyStaffValues(): StaffFormValues {
     name: "",
     email: "",
     phone: "",
+    image: "",
     roles: [],
     access: "staff",
     siteIds: [],
@@ -42,6 +44,7 @@ export function staffValues(s: StaffFullView): StaffFormValues {
     name: s.name,
     email: s.email,
     phone: s.phone,
+    image: s.image,
     roles: s.roles,
     access: s.access,
     siteIds: s.siteIds,

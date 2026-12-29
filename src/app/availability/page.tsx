@@ -46,15 +46,18 @@ async function Content({ searchParams }: Pick<PageProps<"/availability">, "searc
     pendingNames: [],
   };
 
+  const requestedStaffId = typeof sp.staffId === "string" ? sp.staffId : undefined;
+
   return (
     <AvailabilityClient
-      key={rawWeek}
+      key={`${rawWeek}_${requestedStaffId ?? ""}`}
       weekStart={rawWeek}
       deadline={deadline}
       initialMine={mine}
       team={teamResult?.staff ?? []}
       receptionSummary={teamResult?.receptionSummary ?? emptySummary}
       recentEmails={recentEmails}
+      initialSelectedStaffId={requestedStaffId}
       isAdmin={admin}
     />
   );

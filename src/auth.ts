@@ -18,9 +18,12 @@ async function findActiveStaff(email: string | null | undefined) {
   return Staff.findOne({ email: email.trim().toLowerCase(), active: true }, { name: 1, email: 1 }).lean();
 }
 
-/** Local-only sign-in for previewing before Google is set up. Never in production. */
+const appUrl = process.env.APP_URL?.trim() || "";
+const isHttpsPublicApp = /^https:\/\//i.test(appUrl) && !/^https:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(appUrl);
+
+/** Local-only sign-in for previewing before Google is set up. Never in production or public HTTPS hosts. */
 export const devLoginEnabled =
-  process.env.NODE_ENV !== "production" && process.env.DEV_LOGIN === "true";
+  process.env.NODE_ENV !== "production" && process.env.DEV_LOGIN === "true" && !isHttpsPublicApp;
 
 const providers: Provider[] = [Google];
 if (devLoginEnabled) {

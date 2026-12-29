@@ -11,6 +11,9 @@ function clean(value: unknown): unknown {
     delete plain.__v;
     delete plain.bookingVersion;
     delete plain.updatedAt;
+    if (typeof plain.image === "string" && plain.image.length > 0) {
+      plain.image = "[image]";
+    }
   }
   return plain;
 }

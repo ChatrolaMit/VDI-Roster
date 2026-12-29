@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { Badge, ButtonLink, EmptyState, Loading, PageHeader, RoleTag, inputCls } from "@/components/ui";
 import { guard } from "@/lib/page-guard";
@@ -60,7 +61,11 @@ async function Content({ searchParams }: Pick<PageProps<"/roster/person">, "sear
               return (
                 <section key={w} className="rounded-xl border border-slate-200 bg-white shadow-sm" aria-label={`Week of ${formatDate(w)}`}>
                   <header className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-2">
-                    <h3 className="font-semibold">Week of {formatDate(w)}</h3>
+                    <h3 className="font-semibold">
+                      <Link href={`/roster?week=${w}`} className="text-brand-700 underline-offset-2 hover:underline">
+                        Week of {formatDate(w)}
+                      </Link>
+                    </h3>
                     <span className="text-sm text-slate-600">
                       {daysWorked} day(s) · {total.toFixed(1)} h
                     </span>

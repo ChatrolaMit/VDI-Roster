@@ -1,14 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
-import { Alert, Badge, Button, ButtonLink, Card, Field, RoleTag, inputCls } from "@/components/ui";
+import { Alert, Badge, Button, Card, Field, RoleTag, inputCls } from "@/components/ui";
 import { JOB_ROLES, PLAN_DAY_STATUS_LABELS, SHIFT_STATUSES, SHIFT_STATUS_LABELS, type JobRole, type PlanDayStatus } from "@/lib/constants";
-import type { ReceptionAvailabilitySummary } from "@/lib/services/availability";
+import type { ReceptionAvailabilitySummary, StaffAvailabilityView } from "@/lib/services/availability";
 import type { CalendarShiftView, RosterCalendarView, RosterSummaryView } from "@/lib/services/roster";
 import { DAY_SHORT, addDays, dayOfWeek, formatDate, mondayOf, todayInMelbourne } from "@/lib/time";
-import { sendReceptionAvailabilityEmailsAction } from "@/app/availability/actions";
 import {
   createRosterWithAiAction,
   deleteShiftAction,
@@ -20,11 +18,14 @@ import {
   updateRosterDayStatusAction,
   type RosterActionResult,
 } from "./actions";
+import { AvailabilityRequestsPanel, type EmailConfigView } from "./AvailabilityRequestsPanel";
 import { BranchTimeCalendar } from "./BranchTimeCalendar";
 import { WeekSetupPanel } from "./WeekSetupPanel";
 import { WeekMatrix } from "./WeekMatrix";
 import { WorkflowPanel } from "./WorkflowPanel";
 import type { Suggestion } from "@/lib/services/calendar";
+
+export type RosterTab = "setup" | "availability" | "build" | "publish";
 
 type ShiftDraft = {
   id?: string;
@@ -55,20 +56,35 @@ type DayDraft = {
 export function RosterCalendar({
   rosters,
   calendar,
+  weekStaffAvailability = [],
   receptionSummary,
+  emailConfig,
   isAdmin,
-  initialOpenSetup = false,
+  initialTab,
 }: {
   rosters: RosterSummaryView[];
   calendar: RosterCalendarView | null;
+  weekStaffAvailability?: StaffAvailabilityView[];
   receptionSummary?: ReceptionAvailabilitySummary;
+  emailConfig?: EmailConfigView;
   isAdmin: boolean;
-  initialOpenSetup?: boolean;
+  initialTab?: RosterTab;
 }) {
   const router = useRouter();
+  const [tab, setTab] = useState<RosterTab>(
+    initialTab ?? (calendar ? "build" : "setup"),
+  );
+  const switchTab = (next: RosterTab) => {
+    setTab(next);
+    if (calendar && typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("rosterId", calendar.roster.id);
+      url.searchParams.set("tab", next);
+      window.history.replaceState({}, "", url.pathname + url.search);
+    }
+  };
   const [siteFilter, setSiteFilter] = useState<string>(() => calendar?.sites[0]?.id ?? "all");
   const [roleFilter, setRoleFilter] = useState<"all" | JobRole>("all");
-  const [showSetup, setShowSetup] = useState(initialOpenSetup || Boolean(calendar && calendar.shifts.length === 0));
   const [showAvailability, setShowAvailability] = useState(false);
   const [useUsualFallback, setUseUsualFallback] = useState(true);
   const [planWeekDate, setPlanWeekDate] = useState(() => addDays(mondayOf(todayInMelbourne()), 7));
@@ -286,8 +302,8 @@ export function RosterCalendar({
       if (res.error) setResult(res);
       else if (res.rosterId) {
         setResult(null);
-        setShowSetup(true);
-        router.push(`/roster?rosterId=${res.rosterId}&setup=1`);
+        setTab("setup");
+        router.push(`/roster?rosterId=${res.rosterId}&tab=setup`);
       }
     });
   };
@@ -296,14 +312,6 @@ export function RosterCalendar({
     if (!calendar) return;
     start(async () => {
       setResult(await createRosterWithAiAction(calendar.roster.id, useUsualFallback));
-    });
-  };
-
-  const handleEmailReceptionists = () => {
-    if (!calendar) return;
-    start(async () => {
-      const res = await sendReceptionAvailabilityEmailsAction(calendar.roster.startDate, false);
-      setResult({ error: res.error, ok: res.ok });
     });
   };
 
@@ -365,238 +373,339 @@ export function RosterCalendar({
 
   return (
     <div className="space-y-5">
-      {/* Top Controls */}
-      <Card className="space-y-4">
-        <div className="flex flex-wrap items-end gap-3">
-          {rosters.length > 0 && (
-            <label className="min-w-52">
-              <span className="block text-xs font-medium text-slate-600">Viewing roster</span>
-              <select
-                value={calendar?.roster.id ?? rosters[0].id}
-                onChange={(e) => router.push(`/roster?rosterId=${e.target.value}`)}
-                className={`${inputCls} mt-1`}
+      {isAdmin && (
+        <div
+          className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-xs"
+          role="tablist"
+          aria-label="Roster workflow steps"
+        >
+          {(
+            [
+              { id: "setup", label: "1. Week & clinic needs", disabled: false },
+              {
+                id: "availability",
+                label: receptionSummary
+                  ? `2. Availability & emails (${receptionSummary.respondedCount}/${receptionSummary.totalReceptionists})`
+                  : "2. Availability & emails",
+                disabled: !calendar,
+              },
+              {
+                id: "build",
+                label: calendar ? `3. Build & edit roster (${unfilledCount} open)` : "3. Build & edit roster",
+                disabled: !calendar,
+              },
+              {
+                id: "publish",
+                label:
+                  calendar?.roster.status === "published"
+                    ? `4. Publish & email staff (v${calendar.roster.publishedVersion})`
+                    : "4. Publish & email staff",
+                disabled: !calendar,
+              },
+            ] as const
+          ).map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                disabled={item.disabled}
+                onClick={() => switchTab(item.id)}
+                className={`rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                  active
+                    ? "bg-brand-700 text-white shadow-xs"
+                    : item.disabled
+                      ? "cursor-not-allowed bg-slate-50 text-slate-400"
+                      : "bg-slate-50 text-slate-700 hover:bg-slate-100"
+                }`}
               >
-                {rosters.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} ({r.status})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-          {calendar && (
-            <>
-              <label className="min-w-48">
-                <span className="block text-xs font-medium text-slate-600">Branch / site</span>
-                <select value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} className={`${inputCls} mt-1`}>
-                  {calendar.sites.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                  <option value="all">All branches (overview)</option>
-                </select>
-              </label>
+      {result && <Alert tone={result.error ? "bad" : "ok"}>{result.error ?? result.ok}</Alert>}
 
-              <label className="min-w-40">
-                <span className="block text-xs font-medium text-slate-600">Role / schedule</span>
+      {/* STEP 1: Choose week & set clinic staff requirements */}
+      {isAdmin && tab === "setup" && (
+        <div className="space-y-4">
+          <Card className="flex flex-wrap items-end gap-3">
+            {rosters.length > 0 && (
+              <label className="min-w-52">
+                <span className="block text-xs font-medium text-slate-600">Selected roster week</span>
                 <select
-                  value={roleFilter}
-                  onChange={(e) => setRoleFilter(e.target.value as "all" | JobRole)}
+                  value={calendar?.roster.id ?? rosters[0].id}
+                  onChange={(e) => router.push(`/roster?rosterId=${e.target.value}&tab=setup`)}
                   className={`${inputCls} mt-1`}
                 >
-                  <option value="all">All roles</option>
-                  {JOB_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
+                  {rosters.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} ({r.status})
                     </option>
                   ))}
                 </select>
               </label>
+            )}
+            <label>
+              <span className="block text-xs font-medium text-slate-600">Open or create week starting</span>
+              <input
+                type="date"
+                value={planWeekDate}
+                onChange={(e) => setPlanWeekDate(e.target.value)}
+                className={`${inputCls} mt-1 w-44`}
+              />
+            </label>
+            <label>
+              <span className="block text-xs font-medium text-slate-600">Length</span>
+              <select
+                value={planWeeks}
+                onChange={(e) => setPlanWeeks(e.target.value === "2" ? 2 : 1)}
+                className={`${inputCls} mt-1 w-36`}
+              >
+                <option value={1}>Weekly</option>
+                <option value={2}>Fortnightly</option>
+              </select>
+            </label>
+            <Button disabled={pending} onClick={handleOpenWeek}>
+              {pending ? "Opening…" : "Open week"}
+            </Button>
+          </Card>
 
-              <label className="min-w-44">
-                <span className="block text-xs font-medium text-slate-600">Person</span>
-                <select value={personFilter} onChange={(e) => setPersonFilter(e.target.value)} className={`${inputCls} mt-1`}>
-                  <option value="">Everyone</option>
-                  {people.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+          {calendar ? (
+            <WeekSetupPanel
+              calendar={calendar}
+              selectedSiteId={siteFilter}
+              onSavedNext={() => switchTab("availability")}
+            />
+          ) : (
+            <Card>
+              <p className="text-slate-600">
+                Choose a week starting date above and click <strong>Open week</strong> to configure clinic working days
+                and staff requirements.
+              </p>
+            </Card>
+          )}
+        </div>
+      )}
 
-              <fieldset className="flex flex-col">
-                <legend className="block text-xs font-medium text-slate-600">View</legend>
-                <div className="mt-1 flex overflow-hidden rounded-lg border border-slate-300 text-sm">
-                  {(
-                    [
-                      ["branch", "Branch timeline"],
-                      ["grid", "Week grid"],
-                      ["day", "Day"],
-                    ] as const
-                  ).map(([v, label]) => (
-                    <button
-                      key={v}
-                      type="button"
-                      aria-pressed={view === v}
-                      onClick={() => {
-                        setView(v);
-                        if (v === "branch" && siteFilter === "all") setSiteFilter(calendar.sites[0]?.id ?? "all");
-                      }}
-                      className={`px-3 py-2 ${view === v ? "bg-brand-700 font-semibold text-white" : "bg-white hover:bg-slate-50"}`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <a href={`/roster/month?month=${calendar.roster.startDate.slice(0, 7)}`} className="bg-white px-3 py-2 hover:bg-slate-50">
-                    Month
-                  </a>
-                  <a
-                    href={`/roster/person?from=${calendar.roster.startDate}${personFilter ? `&staffId=${personFilter}` : ""}`}
-                    className="bg-white px-3 py-2 hover:bg-slate-50"
+      {/* STEP 2: One-click availability emails & live response tracking */}
+      {isAdmin && tab === "availability" && calendar && (
+        <AvailabilityRequestsPanel
+          weekStart={calendar.roster.startDate}
+          staff={weekStaffAvailability}
+          summary={receptionSummary}
+          emailConfig={emailConfig ?? { testMode: true, testRecipient: "", provider: null }}
+          onBack={() => switchTab("setup")}
+          onNext={() => switchTab("build")}
+        />
+      )}
+
+      {/* STEP 4: Publish & one-click email to all rostered staff */}
+      {isAdmin && tab === "publish" && calendar && (
+        <div className="space-y-4">
+          <Card className="flex flex-wrap items-center justify-between gap-3 border-brand-200 bg-brand-50/20">
+            <div>
+              <h2 className="text-lg font-semibold text-brand-900">
+                Step 4: Publish &amp; email roster to all staff
+              </h2>
+              <p className="text-sm text-slate-700">
+                Check for any conflicts, publish the roster, and email every Receptionist, Sonographer, and Radiographer in
+                one click.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button kind="secondary" onClick={() => switchTab("build")}>
+                ← Back: Edit roster
+              </Button>
+              <Button disabled={pending} onClick={handleEmailAllStaffRoster}>
+                {pending ? "Sending…" : "Email roster to all staff"}
+              </Button>
+            </div>
+          </Card>
+          <WorkflowPanel
+            roster={calendar.roster}
+            onOpenShift={(id) => {
+              const shift = calendar.shifts.find((x) => x.id === id);
+              if (shift) {
+                switchTab("build");
+                openShiftEditor(shift);
+                setSiteFilter(shift.siteId);
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {/* STEP 3 (Admin) or Standard View (Non-admin): Interactive roster calendar */}
+      {(!isAdmin || tab === "build") && (
+        <>
+          <Card className="space-y-4">
+            <div className="flex flex-wrap items-end gap-3">
+              {rosters.length > 0 && (
+                <label className="min-w-52">
+                  <span className="block text-xs font-medium text-slate-600">Viewing roster</span>
+                  <select
+                    value={calendar?.roster.id ?? rosters[0].id}
+                    onChange={(e) => router.push(`/roster?rosterId=${e.target.value}&tab=build`)}
+                    className={`${inputCls} mt-1`}
                   >
-                    Person
-                  </a>
-                </div>
-              </fieldset>
-              {view === "day" && (
-                <label>
-                  <span className="block text-xs font-medium text-slate-600">Day</span>
-                  <select value={dayDate} onChange={(e) => setDayDate(e.target.value)} className={`${inputCls} mt-1`}>
-                    {calendar.dates.map((d) => (
-                      <option key={d} value={d}>
-                        {DAY_SHORT[dayOfWeek(d)]} {formatDate(d)}
+                    {rosters.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} ({r.status})
                       </option>
                     ))}
                   </select>
                 </label>
               )}
-            </>
-          )}
 
-          {isAdmin && (
-            <div className="ml-auto flex flex-wrap items-end gap-2">
-              <label>
-                <span className="block text-xs font-medium text-slate-600">Plan week starting</span>
-                <input
-                  type="date"
-                  value={planWeekDate}
-                  onChange={(e) => setPlanWeekDate(e.target.value)}
-                  className={`${inputCls} mt-1 w-44`}
-                />
-              </label>
-              <label>
-                <span className="block text-xs font-medium text-slate-600">Length</span>
-                <select
-                  value={planWeeks}
-                  onChange={(e) => setPlanWeeks(e.target.value === "2" ? 2 : 1)}
-                  className={`${inputCls} mt-1 w-36`}
-                >
-                  <option value={1}>Weekly</option>
-                  <option value={2}>Fortnightly</option>
-                </select>
-              </label>
-              <Button kind="secondary" disabled={pending} onClick={handleOpenWeek}>
-                Open / plan
-              </Button>
-              <ButtonLink kind="secondary" href="/rosters">
-                Copy a previous roster
-              </ButtonLink>
-            </div>
-          )}
-        </div>
+              {calendar && (
+                <>
+                  {(isAdmin || calendar.sites.length > 1) && (
+                    <label className="min-w-48">
+                      <span className="block text-xs font-medium text-slate-600">Branch / site</span>
+                      <select value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} className={`${inputCls} mt-1`}>
+                        {calendar.sites.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                        <option value="all">All branches (overview)</option>
+                      </select>
+                    </label>
+                  )}
 
-        {isAdmin && calendar && (
-          <div className="space-y-3 border-t border-slate-100 pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button kind={showSetup ? "primary" : "secondary"} onClick={() => setShowSetup((v) => !v)}>
-                {showSetup ? "1. Hide clinic needs" : "1. Clinic needs"}
-              </Button>
-              <Button kind="secondary" disabled={pending} onClick={handleEmailReceptionists}>
-                2. Email receptionists
-              </Button>
-              <Button disabled={pending} onClick={handleAiAutoFill}>
-                {pending
-                  ? "Creating…"
-                  : calendar.shifts.length === 0
-                    ? "3. Create roster"
-                    : `3. Auto-fill roster (${unfilledCount} open)`}
-              </Button>
-              <Button kind="secondary" onClick={() => openNewShift()}>
-                4. + Add shift
-              </Button>
-              <Button kind="primary" disabled={pending} onClick={handleEmailAllStaffRoster}>
-                5. Email roster to all staff
-              </Button>
-              <Button kind="secondary" onClick={() => setShowAvailability((v) => !v)}>
-                {showAvailability ? "Hide availability" : "Who is available?"}
-              </Button>
-              <span className="ml-auto">
-                <Badge tone={calendar.roster.status === "published" ? "ok" : "info"}>
-                  {calendar.roster.status === "published" ? `Published v${calendar.roster.publishedVersion}` : calendar.roster.status}
-                </Badge>
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-              <label className="flex items-center gap-1.5 text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={useUsualFallback}
-                  onChange={(e) => setUseUsualFallback(e.target.checked)}
-                  className="h-3.5 w-3.5"
-                />
-                Use receptionist default hours when no weekly reply
-              </label>
-              {receptionSummary && (
-                <span>
-                  Reception replies: <strong>{receptionSummary.requestedCount}</strong> requested ·{" "}
-                  <strong>
-                    {receptionSummary.respondedCount}/{receptionSummary.totalReceptionists}
-                  </strong>{" "}
-                  responded{" · "}
-                  <Link href={`/availability?week=${calendar.roster.startDate}`} className="font-medium text-brand-700 underline">
-                    Manage availability
-                  </Link>
-                </span>
+                  {isAdmin && (
+                    <label className="min-w-40">
+                      <span className="block text-xs font-medium text-slate-600">Role / schedule</span>
+                      <select
+                        value={roleFilter}
+                        onChange={(e) => setRoleFilter(e.target.value as "all" | JobRole)}
+                        className={`${inputCls} mt-1`}
+                      >
+                        <option value="all">All roles</option>
+                        {JOB_ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  {(isAdmin || people.length > 1) && (
+                    <label className="min-w-44">
+                      <span className="block text-xs font-medium text-slate-600">Person</span>
+                      <select value={personFilter} onChange={(e) => setPersonFilter(e.target.value)} className={`${inputCls} mt-1`}>
+                        <option value="">Everyone</option>
+                        {people.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  <fieldset className="flex flex-col">
+                    <legend className="block text-xs font-medium text-slate-600">View</legend>
+                    <div className="mt-1 flex overflow-hidden rounded-lg border border-slate-300 text-sm">
+                      {(
+                        [
+                          ["branch", "Branch timeline"],
+                          ["grid", "Week grid"],
+                          ["day", "Day"],
+                        ] as const
+                      ).map(([v, label]) => (
+                        <button
+                          key={v}
+                          type="button"
+                          aria-pressed={view === v}
+                          onClick={() => {
+                            setView(v);
+                            if (v === "branch" && siteFilter === "all") setSiteFilter(calendar.sites[0]?.id ?? "all");
+                          }}
+                          className={`px-3 py-2 ${view === v ? "bg-brand-700 font-semibold text-white" : "bg-white hover:bg-slate-50"}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                      <a href={`/roster/month?month=${calendar.roster.startDate.slice(0, 7)}`} className="bg-white px-3 py-2 hover:bg-slate-50">
+                        Month
+                      </a>
+                      <a
+                        href={`/roster/person?from=${calendar.roster.startDate}${personFilter ? `&staffId=${personFilter}` : ""}`}
+                        className="bg-white px-3 py-2 hover:bg-slate-50"
+                      >
+                        Person
+                      </a>
+                    </div>
+                  </fieldset>
+                  {view === "day" && (
+                    <label>
+                      <span className="block text-xs font-medium text-slate-600">Day</span>
+                      <select value={dayDate} onChange={(e) => setDayDate(e.target.value)} className={`${inputCls} mt-1`}>
+                        {calendar.dates.map((d) => (
+                          <option key={d} value={d}>
+                            {DAY_SHORT[dayOfWeek(d)]} {formatDate(d)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </>
               )}
             </div>
-          </div>
-        )}
-      </Card>
 
-      {result && <Alert tone={result.error ? "bad" : "ok"}>{result.error ?? result.ok}</Alert>}
+            {isAdmin && calendar && (
+              <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+                <Button disabled={pending} onClick={handleAiAutoFill}>
+                  {pending
+                    ? "Creating…"
+                    : calendar.shifts.length === 0
+                      ? "Create roster automatically"
+                      : `Auto-fill roster (${unfilledCount} open)`}
+                </Button>
+                <Button kind="secondary" onClick={() => openNewShift()}>
+                  + Add shift
+                </Button>
+                <Button kind="secondary" onClick={() => setShowAvailability((v) => !v)}>
+                  {showAvailability ? "Hide availability" : "Who is available?"}
+                </Button>
+                <label className="flex items-center gap-1.5 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={useUsualFallback}
+                    onChange={(e) => setUseUsualFallback(e.target.checked)}
+                    className="h-3.5 w-3.5"
+                  />
+                  Use receptionist default hours when no reply
+                </label>
+                <div className="ml-auto flex items-center gap-2">
+                  <Badge tone={calendar.roster.status === "published" ? "ok" : "info"}>
+                    {calendar.roster.status === "published"
+                      ? `Published v${calendar.roster.publishedVersion}`
+                      : calendar.roster.status}
+                  </Badge>
+                  <Button kind="secondary" onClick={() => switchTab("publish")}>
+                    Next: Publish &amp; email →
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
 
-      {isAdmin && calendar && (
-        <WorkflowPanel
-          roster={calendar.roster}
-          onOpenShift={(id) => {
-            const shift = calendar.shifts.find((x) => x.id === id);
-            if (shift) {
-              openShiftEditor(shift);
-              setSiteFilter(shift.siteId);
-            }
-          }}
-        />
-      )}
-
-      {!calendar && (
-        <Card>
-          <p className="text-slate-600">
-            {isAdmin
-              ? "No rosters yet. Pick a date above and click “Open / plan week” to set site requirements and schedule."
-              : "No published rosters yet."}
-          </p>
-        </Card>
-      )}
-
-      {isAdmin && calendar && showSetup && (
-        <WeekSetupPanel calendar={calendar} selectedSiteId={siteFilter} onClose={() => setShowSetup(false)} />
-      )}
+          {!calendar && (
+            <Card>
+              <p className="text-slate-600">No published rosters yet.</p>
+            </Card>
+          )}
 
       {/* Quick Staff Availability Summary for the Week */}
-      {isAdmin && calendar && showAvailability && (
+      {isAdmin && calendar && tab === "build" && showAvailability && (
         <Card className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-semibold">Available staff by day</h2>
@@ -987,8 +1096,14 @@ export function RosterCalendar({
         </Card>
       )}
 
+      {!isAdmin && calendar && calendar.shifts.length === 0 && (
+        <Card>
+          <p className="text-slate-600">You have no shifts scheduled in this published roster.</p>
+        </Card>
+      )}
+
       {/* Branch Quick-Switcher Pills */}
-      {calendar && (
+      {calendar && (!isAdmin || tab === "build") && (isAdmin || calendar.sites.length > 1) && (
         <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Select branch">
           {calendar.sites.map((s) => {
             const active = siteFilter === s.id;
@@ -1026,7 +1141,7 @@ export function RosterCalendar({
       )}
 
       {/* Calendar View: Single-Branch Time Calendar (default) or All-Branches Matrix */}
-      {calendar && view === "branch" && siteFilter !== "all" && visibleSites[0] && (
+      {calendar && (!isAdmin || tab === "build") && view === "branch" && siteFilter !== "all" && visibleSites[0] && (
         <BranchTimeCalendar
           site={visibleSites[0]}
           dates={calendar.dates}
@@ -1042,7 +1157,7 @@ export function RosterCalendar({
         />
       )}
 
-      {calendar && (view === "grid" || view === "day" || siteFilter === "all") && (
+      {calendar && (!isAdmin || tab === "build") && (view === "grid" || view === "day" || siteFilter === "all") && calendar.sites.length > 0 && (
         <WeekMatrix
           calendar={calendar}
           dates={view === "day" ? [dayDate] : gridDates}
@@ -1059,6 +1174,8 @@ export function RosterCalendar({
             setView("branch");
           }}
         />
+      )}
+        </>
       )}
     </div>
   );

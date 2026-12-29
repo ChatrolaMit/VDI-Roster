@@ -1,9 +1,11 @@
+import { Types } from "mongoose";
 import { connectDb, withTransaction } from "../db";
 import { Availability, EmailLog, Staff } from "../models";
 import { assert, can, type Actor } from "../permissions";
 import { addDays, formatDate, melbourneToUtc, mondayOf, parseAnyDate } from "../time";
 import { audit } from "./audit";
 import { deliverEmail, emailMode, escapeHtml } from "../mail";
+import { ctaButtonHtml, infoCalloutHtml, renderBrandedEmail } from "../email-template";
 
 export type AvailabilityDeadline = {
   weekStart: string;
@@ -45,17 +47,26 @@ export type ReceptionEmailSummary = {
 export async function sendReceptionAvailabilityEmails(
   actor: Actor,
   weekInput: string,
-  opts: { baseUrl?: string; onlyPending?: boolean; now?: Date } = {},
+  opts: { baseUrl?: string; onlyPending?: boolean; includeClinical?: boolean; staffIds?: string[]; now?: Date } = {},
 ): Promise<ReceptionEmailSummary> {
   assert(can.writeStaff(actor));
   const deadline = getAvailabilityDeadline(weekInput, opts.now);
   const weekStart = deadline.weekStart;
   await connectDb();
 
-  const receptionists = await Staff.find(
-    { active: true, roles: "Receptionist", access: { $ne: "admin" } },
-    { name: 1, email: 1, placeholderContact: 1 },
-  )
+  const validStaffIds = (opts.staffIds ?? []).filter((id) => Types.ObjectId.isValid(id));
+  const staffFilter: Record<string, unknown> = {
+    active: true,
+    access: { $ne: "admin" },
+    employmentType: { $ne: "full_time" },
+  };
+  if (validStaffIds.length > 0) {
+    staffFilter._id = { $in: validStaffIds.map((id) => new Types.ObjectId(id)) };
+  } else if (!opts.includeClinical) {
+    staffFilter.roles = "Receptionist";
+  }
+
+  const receptionists = await Staff.find(staffFilter, { name: 1, email: 1, placeholderContact: 1 })
     .sort({ name: 1 })
     .lean();
 
@@ -103,10 +114,15 @@ export async function sendReceptionAvailabilityEmails(
       continue;
     }
 
+    const weekLabel = formatDate(weekStart);
     const text = [
       `Hi ${person.name},`,
       "",
-      `Please submit how many days you are available and which days you can work for the week of ${formatDate(weekStart)} before ${deadline.label}.`,
+      `Please submit your availability for the week starting ${weekLabel} before ${deadline.label}.`,
+      "",
+      "When submitting, please include:",
+      "- Maximum number of days you can work that week (required — especially if you have visa work limits)",
+      "- Which days and times you are available to work",
       "",
       `Submit your availability here: ${availabilityUrl}`,
       "",
@@ -114,12 +130,31 @@ export async function sendReceptionAvailabilityEmails(
       "Victoria Diagnostic Imaging Roster",
     ].join("\n");
 
-    const html = `
-      <p>Hi ${escapeHtml(person.name)},</p>
-      <p>Please submit <strong>how many days you are available</strong> and <strong>which days you can work</strong> for the week of <strong>${escapeHtml(formatDate(weekStart))}</strong> before <strong>${escapeHtml(deadline.label)}</strong>.</p>
-      <p><a href="${escapeHtml(availabilityUrl)}">Open Weekly Availability</a></p>
-      <p>Thank you,<br/>Victoria Diagnostic Imaging Roster</p>
+    const bodyHtml = `
+      <p style="margin:0 0 14px 0;">Please submit your availability for the roster week starting <strong>${escapeHtml(weekLabel)}</strong> so shifts can be allocated fairly.</p>
+      ${infoCalloutHtml({
+        tone: "brand",
+        title: `Submission deadline: ${deadline.label}`,
+        bodyHtml: `
+          <ul style="margin:6px 0 0 18px;padding:0;line-height:1.6;">
+            <li><strong>Maximum working days</strong> (required — especially if you have visa hour/day restrictions)</li>
+            <li><strong>Days &amp; time windows</strong> you are available to work</li>
+          </ul>
+        `,
+      })}
+      ${ctaButtonHtml("Submit Weekly Availability", availabilityUrl)}
+      <p style="margin:0;color:#475569;font-size:14px;">If your usual schedule has not changed or you have urgent leave, please still confirm on the form above.</p>
     `.trim();
+
+    const html = renderBrandedEmail({
+      preheader: `Please submit your availability for week of ${weekLabel} before ${deadline.label}.`,
+      category: "Availability Request",
+      title: `Availability for week of ${weekLabel}`,
+      subtitle: `Responses requested by ${deadline.label}`,
+      greeting: `Hi ${person.name},`,
+      bodyHtml,
+      footerNote: "Sent to team members requested for upcoming weekly roster scheduling.",
+    });
 
     const delivery = await deliverEmail({ intendedFor: person.email, intendedName: person.name, subject, text, html });
     const { status, error, deliveredTo } = delivery;

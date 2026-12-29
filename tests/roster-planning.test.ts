@@ -557,6 +557,464 @@ describe("roster planning, auto-assignment, and site changes", () => {
     expect(emailed.notify?.people).toBe(4);
   });
 
+  it("creates staggered 8h30m opening and closing shifts when 2 receptionists are required", async () => {
+    const admin = actorFor(await makeStaff({ name: "Admin", access: "admin", roles: ["Receptionist"], active: true }));
+    const site = await makeSite({
+      name: "Carrum Downs",
+      hours: [
+        { day: 1, open: "08:30", close: "17:30" },
+        { day: 6, open: "08:30", close: "13:30" },
+      ],
+      requirements: [
+        { day: 1, role: "Receptionist", count: 2 },
+        { day: 6, role: "Receptionist", count: 2 },
+      ],
+    });
+    const rosterId = await createOrOpenWeekRoster(admin, "2026-12-21");
+    await saveRosterPlan(
+      admin,
+      rosterId,
+      [
+        {
+          siteId: String(site._id),
+          localDate: "2026-12-21",
+          working: true,
+          requirements: [{ role: "Receptionist", count: 2 }],
+        },
+        {
+          siteId: String(site._id),
+          localDate: "2026-12-26",
+          working: true,
+          requirements: [{ role: "Receptionist", count: 2 }],
+        },
+      ],
+      { syncSlots: true },
+    );
+
+    const cal = await getRosterCalendar(admin, rosterId);
+    const monShifts = cal.shifts
+      .filter((s) => s.localDate === "2026-12-21" && s.role === "Receptionist")
+      .map((s) => `${s.start}-${s.end}`)
+      .sort();
+    expect(monShifts).toEqual(["08:30-17:00", "09:00-17:30"]);
+
+    // Saturday span is 5h <= 8h30m, so both keep full Saturday hours.
+    const satShifts = cal.shifts
+      .filter((s) => s.localDate === "2026-12-26" && s.role === "Receptionist")
+      .map((s) => `${s.start}-${s.end}`);
+    expect(satShifts).toEqual(["08:30-13:30", "08:30-13:30"]);
+  });
+
+  it("never emails full-time staff for availability and excludes them from pending counts", async () => {
+    const admin = actorFor(await makeStaff({ name: "Admin", access: "admin", roles: ["Receptionist"] }));
+    await makeStaff({
+      name: "FullTimeRec",
+      email: "ft@vicimaging.com.au",
+      roles: ["Receptionist"],
+      employmentType: "full_time",
+    });
+    await makeStaff({
+      name: "CasualRec",
+      email: "casual@vicimaging.com.au",
+      roles: ["Receptionist"],
+      employmentType: "casual",
+    });
+
+    const emailRes = await sendReceptionAvailabilityEmails(admin, "2026-12-21");
+    expect(emailRes.totalMatched).toBe(1);
+    expect(emailRes.recipients.map((r) => r.name)).toEqual(["CasualRec"]);
+
+    const weekSummary = await listWeekAvailability(admin, "2026-12-21");
+    expect(weekSummary.receptionSummary).toEqual({
+      totalReceptionists: 1,
+      requestedCount: 1,
+      respondedCount: 0,
+      pendingNames: ["CasualRec"],
+    });
+  });
+
+  it("handles full 3-site week with 10+ staff covering staggered reception, full-time skip, visa maxDays, leave, reduced hours, and republish emails", async () => {
+    const admin = actorFor(await makeStaff({ name: "Admin", access: "admin", roles: ["Receptionist"], active: true }));
+    const weekdayHours = [1, 2, 3, 4, 5].map((day) => ({ day, open: "08:30", close: "17:30" }));
+
+    // 3 clinics: Carrum Downs (2 REC on Mon/Tue -> staggered 8h30m), Rowville (reduced hours Wed + closed Fri), Clyde North (closed Fri).
+    const carrum = await makeSite({
+      name: "Carrum Downs",
+      hours: [...weekdayHours, { day: 6, open: "08:30", close: "13:30" }],
+      requirements: [
+        { day: 1, role: "Receptionist", count: 2 },
+        { day: 1, role: "Sonographer", count: 1 },
+        { day: 1, role: "Radiographer", count: 1 },
+        { day: 2, role: "Receptionist", count: 2 },
+        { day: 2, role: "Sonographer", count: 1 },
+        { day: 6, role: "Receptionist", count: 1 },
+      ],
+    });
+    const rowville = await makeSite({
+      name: "Rowville",
+      hours: weekdayHours,
+      requirements: [
+        { day: 1, role: "Receptionist", count: 1 },
+        { day: 1, role: "Radiographer", count: 1 },
+        { day: 3, role: "Receptionist", count: 1 },
+      ],
+    });
+    const clyde = await makeSite({
+      name: "Clyde North",
+      hours: weekdayHours,
+      requirements: [
+        { day: 1, role: "Receptionist", count: 1 },
+        { day: 1, role: "Sonographer", count: 1 },
+        { day: 4, role: "Radiographer", count: 1 },
+      ],
+    });
+
+    // Onboard 10 staff across roles & employment types (week 2027-01-18..2027-01-24).
+    const ftRec = await makeStaff({
+      name: "Chloe FT",
+      email: "chloe@vicimaging.com.au",
+      roles: ["Receptionist"],
+      employmentType: "full_time",
+      usualDays: [1, 2, 3, 4, 5].map((day) => ({ day, start: "08:30", end: "17:30" })),
+    });
+    const visaRec = await makeStaff({
+      name: "Meera Visa",
+      email: "meera@vicimaging.com.au",
+      roles: ["Receptionist"],
+      employmentType: "part_time",
+    });
+    const openRec = await makeStaff({
+      name: "Noah Opening",
+      email: "noah@vicimaging.com.au",
+      roles: ["Receptionist"],
+      employmentType: "casual",
+    });
+    const closeRec = await makeStaff({
+      name: "Olivia Closing",
+      email: "olivia@vicimaging.com.au",
+      roles: ["Receptionist"],
+      employmentType: "casual",
+    });
+    const leaveRec = await makeStaff({
+      name: "Priya Leave",
+      email: "priya@vicimaging.com.au",
+      roles: ["Receptionist"],
+      employmentType: "casual",
+    });
+    const flexRec = await makeStaff({
+      name: "Quinn Flex",
+      email: "quinn@vicimaging.com.au",
+      roles: ["Receptionist"],
+      employmentType: "casual",
+    });
+
+    // Clinical staff (2 Sonographers, 2 Radiographers) with valid registrationExpiry.
+    await makeStaff({
+      name: "Son Everyday",
+      email: "sone@vicimaging.com.au",
+      roles: ["Sonographer"],
+      employmentType: "full_time",
+      registrationExpiry: "2028-06-01",
+    });
+    await makeStaff({
+      name: "Son MonTue",
+      email: "sonm@vicimaging.com.au",
+      roles: ["Sonographer"],
+      employmentType: "part_time",
+      usualDays: [1, 2].map((day) => ({ day, start: "08:30", end: "17:30" })),
+      registrationExpiry: "2028-06-01",
+    });
+    const rad1 = await makeStaff({
+      name: "Rad Full",
+      email: "rad1@vicimaging.com.au",
+      roles: ["Radiographer"],
+      employmentType: "full_time",
+      registrationExpiry: "2028-06-01",
+    });
+    await makeStaff({
+      name: "Rad Multi",
+      email: "rad2@vicimaging.com.au",
+      roles: ["Radiographer"],
+      employmentType: "part_time",
+      usualDays: [1, 2, 3, 4].map((day) => ({ day, start: "08:30", end: "17:30" })),
+      registrationExpiry: "2028-06-01",
+    });
+
+    // Approved leave for Priya Leave on Tuesday 2027-01-19.
+    await LeaveRequest.create({
+      staffId: leaveRec._id,
+      startDate: "2027-01-19",
+      endDate: "2027-01-19",
+      type: "annual",
+      status: "approved",
+    });
+
+    // Step 1: Open future week (2027-01-18) and save site plans across all 3 clinics.
+    const weekStart = "2027-01-18";
+    const rosterId = await createOrOpenWeekRoster(admin, weekStart);
+
+    // Adjust Rowville Wednesday to reduced hours (09:00-13:00) and Friday as public holiday.
+    await updateRosterDayStatus(admin, rosterId, {
+      siteId: String(rowville._id),
+      localDate: "2027-01-20",
+      dayStatus: "reduced_hours",
+      working: true,
+      open: "09:00",
+      close: "13:00",
+      note: "Reduced Wednesday",
+      updateShiftTimes: true,
+    });
+    await updateRosterDayStatus(admin, rosterId, {
+      siteId: String(rowville._id),
+      localDate: "2027-01-22",
+      dayStatus: "public_holiday",
+      working: false,
+      note: "Holiday",
+      removeUnfilled: true,
+    });
+
+    // Step 2: Send availability emails -> must skip full-time Chloe FT and clinical staff, emailing only the 5 non-FT receptionists.
+    const sentAll = await sendReceptionAvailabilityEmails(admin, weekStart);
+    expect(sentAll.totalMatched).toBe(5);
+    expect(sentAll.recipients.map((r) => r.name)).toEqual([
+      "Meera Visa",
+      "Noah Opening",
+      "Olivia Closing",
+      "Priya Leave",
+      "Quinn Flex",
+    ]);
+
+    // Staff submit availability with visa maxDays & staggered window timings.
+    await saveAvailability(actorFor(visaRec), {
+      weekStart,
+      maxDays: 2, // Visa cap: at most 2 working days for the whole week across all 3 clinics!
+      days: [1, 2, 3, 4, 5, 6].map((day) => ({ day, available: true, start: "08:30", end: "17:30" })),
+      note: "Visa max 2 days",
+    });
+    await saveAvailability(actorFor(openRec), {
+      weekStart,
+      maxDays: 4,
+      days: [1, 2].map((day) => ({ day, available: true, start: "08:30", end: "17:00" })), // Exact opening shift window
+      note: "Opening only",
+    });
+    await saveAvailability(actorFor(closeRec), {
+      weekStart,
+      maxDays: 4,
+      days: [1, 2].map((day) => ({ day, available: true, start: "09:00", end: "17:30" })), // Exact closing shift window
+      note: "Closing only",
+    });
+
+    // Check tracking summary before Priya & Quinn respond -> 5 requested, 3 responded, 2 pending!
+    const midTracking = await listWeekAvailability(admin, weekStart);
+    expect(midTracking.receptionSummary).toEqual({
+      totalReceptionists: 5,
+      requestedCount: 5,
+      respondedCount: 3,
+      pendingNames: ["Priya Leave", "Quinn Flex"],
+    });
+
+    // Reminder to pending should email ONLY Priya & Quinn.
+    const reminders = await sendReceptionAvailabilityEmails(admin, weekStart, { onlyPending: true });
+    expect(reminders.recipients.map((r) => r.name)).toEqual(["Priya Leave", "Quinn Flex"]);
+
+    await saveAvailability(actorFor(leaveRec), {
+      weekStart,
+      maxDays: 3,
+      days: [
+        { day: 1, available: true, start: "08:30", end: "17:30" },
+        { day: 2, available: true, start: "08:30", end: "17:30" }, // Even if ticked, Tuesday has approved Leave!
+        { day: 6, available: true, start: "08:30", end: "13:30" },
+      ],
+      note: "",
+    });
+    await saveAvailability(actorFor(flexRec), {
+      weekStart,
+      maxDays: 5,
+      days: [1, 2, 3, 6].map((day) => ({ day, available: true, start: "08:30", end: "17:30" })),
+      note: "",
+    });
+
+    // Admin gives Rad Full Thursday off via week override.
+    await saveAvailability(admin, {
+      staffId: String(rad1._id),
+      weekStart,
+      days: [1, 2, 3, 5].map((day) => ({ day, available: true, start: "08:30", end: "17:30" })),
+      note: "Admin set Thursday off",
+    });
+
+    // Step 3: Auto-create roster across all 3 clinics.
+    const created = await createRosterWithAi(admin, rosterId);
+    expect(created.remainingUnfilled).toBe(0);
+
+    const cal = await getRosterCalendar(admin, rosterId);
+    const filled = cal.shifts.filter((s) => s.status === "filled");
+    expect(filled.length).toBeGreaterThanOrEqual(13);
+
+    // Verify Carrum Downs Monday & Tuesday reception shifts are staggered 08:30-17:00 & 09:00-17:30 (8h30m each).
+    for (const date of ["2027-01-18", "2027-01-19"]) {
+      const carrumRecs = filled
+        .filter((s) => s.siteId === String(carrum._id) && s.localDate === date && s.role === "Receptionist")
+        .map((s) => `${s.start}-${s.end}`)
+        .sort();
+      expect(carrumRecs).toEqual(["08:30-17:00", "09:00-17:30"]);
+    }
+
+    // Verify Rowville Wednesday kept reduced hours (09:00-13:00).
+    const rowWed = filled.find((s) => s.siteId === String(rowville._id) && s.localDate === "2027-01-20");
+    expect(rowWed).toMatchObject({ start: "09:00", end: "13:00" });
+
+    // Verify Meera Visa respects visa maxDays: 2 across all 3 sites combined.
+    const meeraDays = new Set(filled.filter((s) => s.staffId === String(visaRec._id)).map((s) => s.localDate));
+    expect(meeraDays.size).toBeLessThanOrEqual(2);
+
+    // Verify Priya Leave is never assigned on Tuesday 2027-01-19 (approved leave).
+    expect(filled.some((s) => s.staffId === String(leaveRec._id) && s.localDate === "2027-01-19")).toBe(false);
+
+    // Verify full-time Chloe FT was rostered from her default days even without email/reply.
+    expect(filled.some((s) => s.staffId === String(ftRec._id))).toBe(true);
+
+    // Verify Rad Full was NOT assigned Thursday 2027-01-21 (admin override); Rad Multi covers Clyde North Thursday instead.
+    const clydeThuRad = filled.find((s) => s.siteId === String(clyde._id) && s.localDate === "2027-01-21" && s.role === "Radiographer");
+    expect(clydeThuRad?.staffName).toBe("Rad Multi");
+
+    // Verify NO person is double-booked on the same date at two different clinics.
+    const seenPersonDate = new Set<string>();
+    for (const s of filled) {
+      const k = `${s.staffId}_${s.localDate}`;
+      expect(seenPersonDate.has(k)).toBe(false);
+      seenPersonDate.add(k);
+    }
+
+    // Step 4: One-click publish & email everyone (v1), then edit a shift and verify incremental v2 change notification.
+    const pub1 = await emailRosterToAllStaff(admin, rosterId);
+    expect(pub1.needsWarningConfirm).toBe(false);
+    expect(pub1.newlyPublished).toBe(true);
+    expect(pub1.version).toBe(1);
+    expect(pub1.notify?.people).toBeGreaterThanOrEqual(6);
+
+    // Manual admin change: adjust Rowville Wed shift end time to 13:30 and re-email affected person only.
+    await saveShift(
+      admin,
+      {
+        rosterId,
+        siteId: String(rowville._id),
+        role: "Receptionist",
+        staffId: rowWed!.staffId,
+        status: "filled",
+        localDate: "2027-01-20",
+        start: "09:00",
+        end: "13:30",
+        note: "Extended 30m",
+      },
+      rowWed!.id,
+    );
+    const pub2 = await emailRosterToAllStaff(admin, rosterId, { confirmWarnings: true });
+    expect(pub2.newlyPublished).toBe(true);
+    expect(pub2.version).toBe(2);
+    // Only the 1 person whose shift changed receives the v2 update email!
+    expect(pub2.notify?.people).toBe(1);
+  });
+
+  it("deep edge cases: 1->2 staggered bump, day-status restore, maxDays=0, and over_max_days manual warning", async () => {
+    const admin = actorFor(await makeStaff({ name: "Admin", access: "admin", roles: ["Receptionist"], active: true }));
+    const site = await makeSite({
+      name: "Carrum Downs",
+      hours: [
+        { day: 1, open: "08:30", close: "17:30" },
+        { day: 2, open: "08:30", close: "17:30" },
+      ],
+    });
+    const recZero = await makeStaff({ name: "ZeroCap", roles: ["Receptionist"] });
+    const recOne = await makeStaff({ name: "OneCap", roles: ["Receptionist"] });
+
+    // ZeroCap sets maxDays: 0 despite ticking Monday -> must never be assigned.
+    await saveAvailability(actorFor(recZero), {
+      weekStart: "2027-02-01",
+      maxDays: 0,
+      days: [{ day: 1, available: true, start: "08:30", end: "17:30" }],
+      note: "",
+    });
+    await saveAvailability(actorFor(recOne), {
+      weekStart: "2027-02-01",
+      maxDays: 1,
+      days: [
+        { day: 1, available: true, start: "08:30", end: "17:30" },
+        { day: 2, available: true, start: "08:30", end: "17:30" },
+      ],
+      note: "",
+    });
+
+    const rosterId = await createOrOpenWeekRoster(admin, "2027-02-01");
+    // Start with 1 Receptionist on Monday, then bump 1 -> 2 Receptionists.
+    await saveRosterPlan(
+      admin,
+      rosterId,
+      [{ siteId: String(site._id), localDate: "2027-02-01", working: true, requirements: [{ role: "Receptionist", count: 1 }] }],
+      { syncSlots: true },
+    );
+    await saveRosterPlan(
+      admin,
+      rosterId,
+      [{ siteId: String(site._id), localDate: "2027-02-01", working: true, requirements: [{ role: "Receptionist", count: 2 }] }],
+      { syncSlots: true },
+    );
+
+    let cal = await getRosterCalendar(admin, rosterId);
+    expect(
+      cal.shifts.filter((s) => s.localDate === "2027-02-01").map((s) => `${s.start}-${s.end}`).sort(),
+    ).toEqual(["08:30-17:00", "09:00-17:30"]);
+
+    // Reduce Monday hours to 09:00-13:00, then restore to 08:30-17:30 -> must preserve staggered 8h30m windows.
+    await updateRosterDayStatus(admin, rosterId, {
+      siteId: String(site._id),
+      localDate: "2027-02-01",
+      dayStatus: "reduced_hours",
+      working: true,
+      open: "09:00",
+      close: "13:00",
+      updateShiftTimes: true,
+    });
+    cal = await getRosterCalendar(admin, rosterId);
+    expect(cal.shifts.filter((s) => s.localDate === "2027-02-01").map((s) => `${s.start}-${s.end}`)).toEqual([
+      "09:00-13:00",
+      "09:00-13:00",
+    ]);
+
+    await updateRosterDayStatus(admin, rosterId, {
+      siteId: String(site._id),
+      localDate: "2027-02-01",
+      dayStatus: "working",
+      working: true,
+      open: "08:30",
+      close: "17:30",
+      updateShiftTimes: true,
+    });
+    cal = await getRosterCalendar(admin, rosterId);
+    expect(
+      cal.shifts.filter((s) => s.localDate === "2027-02-01").map((s) => `${s.start}-${s.end}`).sort(),
+    ).toEqual(["08:30-17:00", "09:00-17:30"]);
+
+    // Auto-assign: ZeroCap gets 0 shifts (maxDays=0); OneCap gets 1 shift (maxDays=1).
+    const ai = await autoAssignRoster(admin, rosterId);
+    expect(ai.assigned).toBe(1);
+    expect(ai.remainingUnfilled).toBe(1);
+
+    // Manually book OneCap onto a 2nd day (Tuesday) -> checkRoster must warn with over_max_days!
+    await saveShift(admin, {
+      rosterId,
+      siteId: String(site._id),
+      role: "Receptionist",
+      staffId: String(recOne._id),
+      status: "filled",
+      localDate: "2027-02-02",
+      start: "08:30",
+      end: "17:30",
+      note: "",
+    });
+    const checked = await checkRoster(admin, rosterId);
+    expect(checked.warnings.some((w) => w.code === "over_max_days" && w.staffId === String(recOne._id))).toBe(true);
+  });
+
   it("blocks non-admins from reading draft rosters or modifying shifts", async () => {
     const admin = actorFor(await makeStaff({ name: "Admin", access: "admin", roles: ["Receptionist"] }));
     const worker = actorFor(await makeStaff({ name: "Worker", roles: ["Radiographer"] }));

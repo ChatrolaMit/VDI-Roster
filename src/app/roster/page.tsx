@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { Loading, PageHeader } from "@/components/ui";
+import { emailMode } from "@/lib/mail";
 import { guard } from "@/lib/page-guard";
 import { isAdmin } from "@/lib/permissions";
 import { getRosterCalendar, listRosters } from "@/lib/services/roster";
@@ -12,15 +13,9 @@ export const metadata = { title: "Roster" };
 
 export default function RosterPage(props: PageProps<"/roster">) {
   return (
-    <>
-      <PageHeader
-        title="Roster calendar"
-        intro="See every site's daily schedule (including reception, radiographers and sonographers), set working sites and required staff counts, and assign staff based on availability."
-      />
-      <Suspense fallback={<Loading />}>
-        <Content searchParams={props.searchParams} />
-      </Suspense>
-    </>
+    <Suspense fallback={<Loading />}>
+      <Content searchParams={props.searchParams} />
+    </Suspense>
   );
 }
 
@@ -46,17 +41,31 @@ async function Content({ searchParams }: Pick<PageProps<"/roster">, "searchParam
   }
 
   const calendar = selectedId ? await guard(() => getRosterCalendar(actor, selectedId)) : null;
-  const receptionSummary =
-    admin && calendar ? (await guard(() => listWeekAvailability(actor, calendar.roster.startDate))).receptionSummary : undefined;
+  const weekAvailability =
+    admin && calendar ? await guard(() => listWeekAvailability(actor, calendar.roster.startDate)) : null;
+  const tabParam =
+    sp.tab === "setup" || sp.tab === "availability" || sp.tab === "build" || sp.tab === "publish" ? sp.tab : undefined;
 
   return (
-    <RosterCalendar
-      key={`${calendar?.roster.id ?? "none"}_${sp.setup === "1" ? "setup" : ""}`}
-      rosters={rosters}
-      calendar={calendar}
-      receptionSummary={receptionSummary}
-      isAdmin={admin}
-      initialOpenSetup={sp.setup === "1"}
-    />
+    <>
+      <PageHeader
+        title={admin ? "Roster calendar" : "My schedule"}
+        intro={
+          admin
+            ? "See every site's daily schedule (including reception, radiographers and sonographers), set working sites and required staff counts, and assign staff based on availability."
+            : "View your own published shifts and times."
+        }
+      />
+      <RosterCalendar
+        key={`${calendar?.roster.id ?? "none"}_${sp.setup === "1" ? "setup" : ""}_${tabParam ?? ""}`}
+        rosters={rosters}
+        calendar={calendar}
+        weekStaffAvailability={weekAvailability?.staff ?? []}
+        receptionSummary={weekAvailability?.receptionSummary}
+        emailConfig={admin ? emailMode() : undefined}
+        isAdmin={admin}
+        initialTab={tabParam ?? (sp.setup === "1" ? "setup" : undefined)}
+      />
+    </>
   );
 }

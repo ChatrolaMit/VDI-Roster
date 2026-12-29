@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { StaffImageField } from "@/components/StaffImageField";
 import { Alert, Button, ButtonLink, Card, Field, inputCls } from "@/components/ui";
 import { ACCESS_LABELS, ACCESS_LEVELS, EMPLOYMENT_LABELS, EMPLOYMENT_TYPES, JOB_ROLES } from "@/lib/constants";
 import { saveStaffAction, type StaffFormState } from "./actions";
@@ -20,6 +21,8 @@ export function StaffForm({
   const [state, action, pending] = useActionState<StaffFormState, FormData>(saveStaffAction, {});
   const v = state.values ?? initial;
   const [access, setAccess] = useState(v.access);
+  const [image, setImage] = useState(v.image);
+  const [displayName, setDisplayName] = useState(v.name);
 
   return (
     <form action={action} className="space-y-6" key={JSON.stringify(v)}>
@@ -28,8 +31,19 @@ export function StaffForm({
 
       <Card className="grid gap-4 sm:grid-cols-2">
         <h2 className="text-lg font-semibold sm:col-span-2">Details</h2>
+        <div className="sm:col-span-2">
+          <span className="mb-1.5 block text-sm font-medium text-slate-800">Profile photo</span>
+          <StaffImageField staffName={displayName || "Staff member"} value={image} onChange={setImage} />
+        </div>
         <Field label="Name">
-          <input name="name" required defaultValue={v.name} className={inputCls} autoComplete="off" />
+          <input
+            name="name"
+            required
+            defaultValue={v.name}
+            onChange={(e) => setDisplayName(e.target.value)}
+            className={inputCls}
+            autoComplete="off"
+          />
         </Field>
         <Field label="Email" hint="Must match the Google account they sign in with.">
           <input name="email" type="email" required defaultValue={v.email} className={inputCls} autoComplete="off" />

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { StaffAvatar } from "@/components/StaffAvatar";
 import { Alert, Badge, Button, ButtonLink, EmptyState, Loading, PageHeader, RoleTag, inputCls } from "@/components/ui";
 import { EMPLOYMENT_LABELS, type EmploymentType } from "@/lib/constants";
 import { isAdmin, type StaffFullView } from "@/lib/permissions";
@@ -42,7 +43,8 @@ async function StaffList({ searchParams }: Pick<PageProps<"/staff">, "searchPara
         actions={
           admin && (
             <>
-              <ButtonLink href="/staff/new">Add person</ButtonLink>
+              <ButtonLink href="/staff/onboarding">Onboard new staff</ButtonLink>
+              <ButtonLink kind="secondary" href="/staff/new">Add person</ButtonLink>
               <ButtonLink kind="secondary" href="/staff/import">
                 Import CSV
               </ButtonLink>
@@ -88,14 +90,19 @@ async function StaffList({ searchParams }: Pick<PageProps<"/staff">, "searchPara
               {(staff as StaffFullView[]).map((s) => (
                 <tr key={s.id} className={s.active ? "" : "bg-slate-50 text-slate-500"}>
                   <td className="px-4 py-3">
-                    <Link href={`/staff/${s.id}`} className="font-medium text-brand-700 underline-offset-2 hover:underline">
-                      {s.name}
-                    </Link>
-                    {s.access !== "staff" && (
-                      <span className="ml-2">
-                        <Badge tone="info">{s.access === "admin" ? "Admin" : "Site manager"}</Badge>
-                      </span>
-                    )}
+                    <div className="flex items-center gap-3">
+                      <StaffAvatar name={s.name} image={s.image} size="sm" />
+                      <div>
+                        <Link href={`/staff/${s.id}`} className="font-medium text-brand-700 underline-offset-2 hover:underline">
+                          {s.name}
+                        </Link>
+                        {s.access !== "staff" && (
+                          <span className="ml-2">
+                            <Badge tone="info">{s.access === "admin" ? "Admin" : "Site manager"}</Badge>
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </td>
                   <td className="space-x-1 px-4 py-3">
                     {s.roles.map((r) => (
@@ -125,7 +132,10 @@ async function StaffList({ searchParams }: Pick<PageProps<"/staff">, "searchPara
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
           {staff.map((s) => (
             <li key={s.id} className="flex items-center justify-between px-4 py-3">
-              <span className="font-medium">{s.name}</span>
+              <span className="flex items-center gap-3 font-medium">
+                <StaffAvatar name={s.name} image={s.image} size="sm" />
+                {s.name}
+              </span>
               <span className="space-x-1">
                 {s.roles.map((r) => (
                   <RoleTag key={r} role={r} full />

@@ -21,21 +21,28 @@ async function Home() {
     return (
       <>
         <PageHeader title={`Hello, ${actor.name}`} />
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-3">
+          <Card className="space-y-3">
+            <h2 className="text-lg font-semibold">My profile</h2>
+            <p className="text-sm text-slate-600">
+              View your details, usual hours, upcoming shifts, and update your profile photo.
+            </p>
+            <ButtonLink href="/profile">Open my profile</ButtonLink>
+          </Card>
           <Card className="space-y-3">
             <h2 className="text-lg font-semibold">Weekly availability</h2>
             <p className="text-sm text-slate-600">
               Let the roster coordinator know which days and hours you can work next week.
             </p>
-            <ButtonLink href="/availability">Set my availability</ButtonLink>
+            <ButtonLink kind="secondary" href="/availability">Set my availability</ButtonLink>
           </Card>
           <Card className="space-y-3">
-            <h2 className="text-lg font-semibold">Published rosters</h2>
+            <h2 className="text-lg font-semibold">My schedule</h2>
             <p className="text-sm text-slate-600">
-              View published clinic schedules and see who is rostered each day.
+              View your published shifts and clinic times on the roster calendar.
             </p>
             <ButtonLink kind="secondary" href="/roster">
-              Open roster calendar
+              Open my schedule
             </ButtonLink>
           </Card>
         </div>
@@ -56,14 +63,7 @@ async function Home() {
       <PageHeader
         title="Overview"
         intro="Plan weekly site requirements, collect staff availability, and build or adjust the roster calendar."
-        actions={
-          <>
-            <ButtonLink href="/roster">Open roster calendar</ButtonLink>
-            <ButtonLink kind="secondary" href="/availability">
-              Team availability
-            </ButtonLink>
-          </>
-        }
+        actions={<ButtonLink href="/roster">Open roster calendar</ButtonLink>}
       />
       <div className="grid gap-4 md:grid-cols-2">
         <Card>

@@ -99,6 +99,9 @@ export type AvailabilityDayView = {
 export type StaffAvailabilityView = {
   staffId: string;
   name: string;
+  email: string;
+  isAdmin: boolean;
+  employmentType: string | null;
   roles: string[];
   clinicalDefault: boolean;
   weekStart: string;
@@ -190,7 +193,7 @@ export async function getStaffAvailability(
   await connectDb();
 
   const [staff, avail, leaves, emailLogs] = await Promise.all([
-    Staff.findById(staffId, { name: 1, email: 1, roles: 1, usualDays: 1 }).lean(),
+    Staff.findById(staffId, { name: 1, email: 1, access: 1, employmentType: 1, roles: 1, usualDays: 1 }).lean(),
     Availability.findOne({ staffId, weekStart }).lean(),
     LeaveRequest.find({
       staffId,
@@ -208,6 +211,9 @@ export async function getStaffAvailability(
   return {
     staffId: String(staff._id),
     name: staff.name,
+    email: staff.email ?? "",
+    isAdmin: staff.access === "admin",
+    employmentType: staff.employmentType ?? null,
     roles,
     clinicalDefault: hasClinicalRole(roles),
     weekStart,
@@ -234,7 +240,7 @@ export async function listWeekAvailability(
   await connectDb();
 
   const [staffDocs, availDocs, leaveDocs, emailLogs] = await Promise.all([
-    Staff.find({ active: true }, { name: 1, email: 1, access: 1, roles: 1, usualDays: 1 }).sort({ name: 1 }).lean(),
+    Staff.find({ active: true }, { name: 1, email: 1, access: 1, employmentType: 1, roles: 1, usualDays: 1 }).sort({ name: 1 }).lean(),
     Availability.find({ weekStart }).lean(),
     LeaveRequest.find({
       status: "approved",
@@ -276,12 +282,16 @@ export async function listWeekAvailability(
     const usualDays = (s.usualDays ?? []).map((u) => ({ day: u.day as DayNumber, start: u.start, end: u.end }));
     const clinicalDefault = hasClinicalRole(roles);
     const reqInfo = emailByStaffId.get(id) ?? (s.email ? emailByAddress.get(s.email) : undefined);
-    if (roles.includes("Receptionist") && s.access !== "admin") {
+    const isFullTime = s.employmentType === "full_time";
+    if (roles.includes("Receptionist") && s.access !== "admin" && !isFullTime) {
       receptionRows.push({ name: s.name, requested: Boolean(reqInfo), submitted: Boolean(avail) });
     }
     return {
       staffId: id,
       name: s.name,
+      email: s.email ?? "",
+      isAdmin: s.access === "admin",
+      employmentType: s.employmentType ?? null,
       roles,
       clinicalDefault,
       weekStart,

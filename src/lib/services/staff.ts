@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ACCESS_LEVELS, EMPLOYMENT_TYPES, JOB_ROLES } from "../constants";
 import { connectDb, withTransaction } from "../db";
 import { NotFoundError, UserError } from "../errors";
+import { validateStaffImageDataUrl } from "../image";
 import { Site, Staff } from "../models";
 import {
   assert,
@@ -23,6 +24,8 @@ const objectId = z.string().refine((v) => Types.ObjectId.isValid(v), "Invalid id
 const optionalDate = z
   .string()
   .trim()
+  .optional()
+  .default("")
   .transform((v, ctx) => {
     if (!v) return null;
     try {
@@ -38,6 +41,11 @@ export const staffInput = z
     name: z.string().trim().min(1, "Name is required").max(120),
     email: z.string().trim().toLowerCase().email("Enter a valid email"),
     phone: z.string().trim().max(40).default(""),
+    image: z
+      .string()
+      .optional()
+      .default("")
+      .transform((v) => validateStaffImageDataUrl(v)),
     roles: z.array(z.enum(JOB_ROLES)).min(1, "Pick at least one role"),
     access: z.enum(ACCESS_LEVELS).default("staff"),
     managedSiteIds: z.array(objectId).default([]),
@@ -53,7 +61,7 @@ export const staffInput = z
       .default([]),
     employmentType: z.enum(EMPLOYMENT_TYPES).nullable().default(null),
     registrationNumber: z.string().trim().max(40).default(""),
-    registrationExpiry: optionalDate.default(""),
+    registrationExpiry: optionalDate,
     active: z.boolean().default(true),
     placeholderContact: z.boolean().default(false),
   })

@@ -20,6 +20,7 @@ export type Actor = {
   staffId: string | null;
   name: string;
   email: string;
+  image?: string;
   access: AccessLevel;
   managedSiteIds: string[];
 };
@@ -113,6 +114,7 @@ type StaffLike = {
   name: string;
   email: string;
   phone?: string | null;
+  image?: string | null;
   roles: string[];
   access: AccessLevel;
   managedSiteIds?: (Types.ObjectId | string)[];
@@ -125,8 +127,8 @@ type StaffLike = {
   placeholderContact?: boolean;
 };
 
-/** Name and job only: what colleagues and site managers see. */
-export type StaffBasicView = { id: string; name: string; roles: string[]; active: boolean };
+/** Name, photo and job only: what colleagues and site managers see. */
+export type StaffBasicView = { id: string; name: string; image: string; roles: string[]; active: boolean };
 
 /** A person's own record. No phone: only admins see phone numbers. */
 export type StaffSelfView = StaffBasicView & {
@@ -149,7 +151,7 @@ export type StaffFullView = StaffSelfView & {
 export type StaffView = StaffBasicView | StaffSelfView | StaffFullView;
 
 function basic(s: StaffLike): StaffBasicView {
-  return { id: String(s._id), name: s.name, roles: [...s.roles], active: s.active };
+  return { id: String(s._id), name: s.name, image: s.image ?? "", roles: [...s.roles], active: s.active };
 }
 
 function self(s: StaffLike): StaffSelfView {

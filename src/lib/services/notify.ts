@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 import { connectDb } from "../db";
 import { NotFoundError, UserError } from "../errors";
 import { deliverEmail, escapeHtml, type DeliveryStatus } from "../mail";
+import { infoCalloutHtml, renderBrandedEmail, roleBadgeHtml } from "../email-template";
 import { EmailLog, Roster, RosterVersion, Site, Staff } from "../models";
 import { assert, can, type Actor } from "../permissions";
 import { DAY_SHORT, dayOfWeek, formatDate, utcToMelbourne } from "../time";
@@ -102,16 +103,37 @@ export async function notifyRosterVersion(actor: Actor, rosterId: string, versio
     const l = line(s);
     return `${l.when}, ${l.time}, ${l.role} at ${l.site}${l.address ? ` (${l.address})` : ""}${l.note ? `. Note: ${l.note}` : ""}`;
   };
-  const row = (s: Snap) => {
+  const rowCells = (s: Snap) => {
     const l = line(s);
-    return `<td>${escapeHtml(l.when)}</td><td>${escapeHtml(l.time)}</td><td>${escapeHtml(l.role)}</td><td>${escapeHtml(l.site)}${
-      l.address ? `<br><small>${escapeHtml(l.address)}</small>` : ""
-    }</td><td>${escapeHtml(l.note)}</td>`;
+    return `
+      <td style="padding:11px 12px;border-bottom:1px solid #e2e8f0;vertical-align:top;font-weight:600;color:#0f172a;white-space:nowrap;">${escapeHtml(l.when)}</td>
+      <td style="padding:11px 12px;border-bottom:1px solid #e2e8f0;vertical-align:top;color:#0f172a;white-space:nowrap;">${escapeHtml(l.time)}</td>
+      <td style="padding:11px 12px;border-bottom:1px solid #e2e8f0;vertical-align:top;">${roleBadgeHtml(l.role)}</td>
+      <td style="padding:11px 12px;border-bottom:1px solid #e2e8f0;vertical-align:top;color:#0f172a;">
+        <div style="font-weight:600;">${escapeHtml(l.site)}</div>
+        ${l.address ? `<div style="font-size:12px;color:#64748b;margin-top:2px;">${escapeHtml(l.address)}</div>` : ""}
+      </td>
+      <td style="padding:11px 12px;border-bottom:1px solid #e2e8f0;vertical-align:top;font-size:13px;color:#475569;">${l.note ? escapeHtml(l.note) : "&mdash;"}</td>
+    `.trim();
   };
-  const table = (rows: string[]) =>
-    `<table cellpadding="6" style="border-collapse:collapse" border="1"><tr><th>Day</th><th>Time</th><th>Role</th><th>Site</th><th>Note</th></tr>${rows
-      .map((x) => `<tr>${x}</tr>`)
-      .join("")}</table>`;
+
+  const thStyle =
+    "padding:10px 12px;text-align:left;font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#475569;background-color:#f8fafc;border-bottom:2px solid #cbd5e1;";
+
+  const shiftTable = (rows: string[], extraHeaderCol?: string) =>
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 20px 0;border:1px solid #e2e8f0;border-radius:8px;border-collapse:separate;border-spacing:0;overflow:hidden;font-size:13px;">
+      <thead>
+        <tr>
+          ${extraHeaderCol ? `<th style="${thStyle}">${extraHeaderCol}</th>` : ""}
+          <th style="${thStyle}">Day</th>
+          <th style="${thStyle}">Time</th>
+          <th style="${thStyle}">Role</th>
+          <th style="${thStyle}">Clinic</th>
+          <th style="${thStyle}">Note</th>
+        </tr>
+      </thead>
+      <tbody>${rows.join("")}</tbody>
+    </table>`;
 
   for (const person of people) {
     const staffId = String(person._id);
@@ -128,38 +150,76 @@ export async function notifyRosterVersion(actor: Actor, rosterId: string, versio
     const period = `${formatDate(r.startDate)}${r.weeks === 2 ? " (fortnight)" : ""}`;
     const subject = first ? `Your shifts: ${r.name}` : `Roster change: ${r.name}`;
     let bodyText: string;
-    let bodyHtml: string;
+    let emailBodySection: string;
     if (first) {
       bodyText = [`Hi ${person.name},`, "", `Here are your shifts for the roster starting ${period}:`, "", ...list.map((c) => `- ${text(c.after!)}`)].join("\n");
-      bodyHtml = `<p>Hi ${escapeHtml(person.name)},</p><p>Here are your shifts for the roster starting ${escapeHtml(period)}:</p>${table(list.map((c) => row(c.after!)))}`;
+      const rows = list.map((c, idx) => `<tr style="background-color:${idx % 2 === 1 ? "#f8fafc" : "#ffffff"};">${rowCells(c.after!)}</tr>`);
+      emailBodySection = `
+        <p style="margin:0 0 14px 0;">Here is your published shift schedule for the roster starting <strong>${escapeHtml(period)}</strong>.</p>
+        ${shiftTable(rows)}
+        ${infoCalloutHtml({
+          tone: "brand",
+          bodyHtml: "Please check your clinic locations and start times carefully. Contact the office right away if anything needs adjustment.",
+        })}
+      `.trim();
     } else {
       const parts: string[] = [];
-      const html: string[] = [];
+      const htmlSections: string[] = [];
       const added = list.filter((c) => c.kind === "added");
       const removed = list.filter((c) => c.kind === "removed");
       const changed = list.filter((c) => c.kind === "changed");
       if (added.length) {
         parts.push("New shifts:", ...added.map((c) => `- ${text(c.after!)}`), "");
-        html.push("<h3>New shifts</h3>", table(added.map((c) => row(c.after!))));
+        const rows = added.map((c, idx) => `<tr style="background-color:${idx % 2 === 1 ? "#f8fafc" : "#ffffff"};">${rowCells(c.after!)}</tr>`);
+        htmlSections.push(
+          `<h2 style="margin:18px 0 8px 0;font-size:16px;font-weight:700;color:#065f46;">New shifts added</h2>${shiftTable(rows)}`,
+        );
       }
       if (changed.length) {
         parts.push("Changed shifts:", ...changed.flatMap((c) => [`- Before: ${text(c.before!)}`, `  Now:    ${text(c.after!)}`]), "");
-        html.push(
-          "<h3>Changed shifts</h3>",
-          `<table cellpadding="6" style="border-collapse:collapse" border="1"><tr><th></th><th>Day</th><th>Time</th><th>Role</th><th>Site</th><th>Note</th></tr>${changed
-            .map((c) => `<tr><th>Before</th>${row(c.before!)}</tr><tr><th>Now</th>${row(c.after!)}</tr>`)
-            .join("")}</table>`,
+        const rows = changed.map(
+          (c) => `
+            <tr style="background-color:#fffbeb;">
+              <td style="padding:11px 12px;border-bottom:1px solid #fde68a;vertical-align:top;font-size:12px;font-weight:700;color:#92400e;white-space:nowrap;">Before</td>
+              ${rowCells(c.before!)}
+            </tr>
+            <tr style="background-color:#ecfdf5;">
+              <td style="padding:11px 12px;border-bottom:1px solid #cbd5e1;vertical-align:top;font-size:12px;font-weight:700;color:#065f46;white-space:nowrap;">Now</td>
+              ${rowCells(c.after!)}
+            </tr>
+          `.trim(),
+        );
+        htmlSections.push(
+          `<h2 style="margin:18px 0 8px 0;font-size:16px;font-weight:700;color:#0a3550;">Updated shifts</h2>${shiftTable(rows, "Change")}`,
         );
       }
       if (removed.length) {
         parts.push("Cancelled (you are no longer rostered):", ...removed.map((c) => `- ${text(c.before!)}`), "");
-        html.push("<h3>Cancelled – you are no longer rostered</h3>", table(removed.map((c) => row(c.before!))));
+        const rows = removed.map((c) => `<tr style="background-color:#fef2f2;">${rowCells(c.before!)}</tr>`);
+        htmlSections.push(
+          `<h2 style="margin:18px 0 8px 0;font-size:16px;font-weight:700;color:#991b1b;">Cancelled &mdash; no longer rostered</h2>${shiftTable(rows)}`,
+        );
       }
       bodyText = [`Hi ${person.name},`, "", `Your roster starting ${period} has changed.`, "", ...parts].join("\n");
-      bodyHtml = `<p>Hi ${escapeHtml(person.name)},</p><p>Your roster starting ${escapeHtml(period)} has changed.</p>${html.join("")}`;
+      emailBodySection = `
+        <p style="margin:0 0 14px 0;">Your schedule for the roster starting <strong>${escapeHtml(period)}</strong> has been updated. Please review the changes below:</p>
+        ${htmlSections.join("")}
+        ${infoCalloutHtml({
+          tone: "warn",
+          bodyHtml: "Please contact the office if anything looks unexpected or if you cannot work an updated shift.",
+        })}
+      `.trim();
     }
     bodyText += "\nPlease contact the office if anything looks wrong.\n\nVictoria Diagnostic Imaging Roster";
-    bodyHtml += "<p>Please contact the office if anything looks wrong.</p><p>Victoria Diagnostic Imaging Roster</p>";
+    const bodyHtml = renderBrandedEmail({
+      preheader: first ? `Your shifts for ${r.name}` : `Schedule update for ${r.name}`,
+      category: first ? "Published Roster" : onlyRemoved ? "Shift Cancellation" : "Roster Update",
+      title: first ? r.name : `Schedule update: ${r.name}`,
+      subtitle: `Roster period starting ${period} · ${list.length} shift${list.length === 1 ? "" : "s"}`,
+      greeting: `Hi ${person.name},`,
+      bodyHtml: emailBodySection,
+      footerNote: "Only your personal shifts are shown in this email.",
+    });
 
     let d: { status: DeliveryStatus; deliveredTo: string; error: string; testMode: boolean };
     if (person.placeholderContact && process.env.TEST_MODE === "false") {

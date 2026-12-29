@@ -4,7 +4,7 @@ import { JOB_ROLES, PLAN_DAY_STATUSES, type JobRole, type PlanDayStatus } from "
 import { connectDb, withTransaction } from "../db";
 import { NotFoundError, UserError } from "../errors";
 import { Availability, LeaveRequest, Roster, RosterPlan, Shift, Site, Staff } from "../models";
-import { assert, can, isAdmin, type Actor } from "../permissions";
+import { assert, can, isAdmin, isSiteManager, type Actor } from "../permissions";
 import { addDays, dayOfWeek, formatDate, isHHMM, isIsoDate, mondayOf, parseAnyDate, shiftInstants, utcToMelbourne, type DayNumber } from "../time";
 import { audit } from "./audit";
 import { hasClinicalRole, resolveStaffDayAvailability, type ResolvedDayStatus } from "./availability";
@@ -218,6 +218,7 @@ export async function getRosterCalendar(actor: Actor, rosterId: string): Promise
   const endDate = dates[dates.length - 1];
 
   const admin = isAdmin(actor);
+  const showRequirements = admin || isSiteManager(actor);
   const [allShiftDocs, planDocs, allClinics] = await Promise.all([
     admin ? Shift.find({ rosterId: roster._id }).sort({ localDate: 1, role: 1 }).lean() : loadPublishedShifts([roster]),
     RosterPlan.find({ rosterId: roster._id }).lean(),
@@ -250,7 +251,9 @@ export async function getRosterCalendar(actor: Actor, rosterId: string): Promise
           open: saved.open ?? (saved.working ? def.open : null),
           close: saved.close ?? (saved.working ? def.close : null),
           note: saved.note ?? "",
-          requirements: (saved.requirements ?? []).map((r) => ({ role: r.role as JobRole, count: r.count })),
+          requirements: showRequirements
+            ? (saved.requirements ?? []).map((r) => ({ role: r.role as JobRole, count: r.count }))
+            : [],
         });
       } else {
         const dayShifts = shiftDocs.filter((s) => String(s.siteId) === def.siteId && s.localDate === def.localDate);
@@ -258,6 +261,7 @@ export async function getRosterCalendar(actor: Actor, rosterId: string): Promise
         const working = dayShifts.length > 0 ? hasNonClosed : def.working;
         plans.push({
           ...def,
+          requirements: showRequirements ? def.requirements : [],
           working,
           dayStatus: working ? "working" : "closed",
         });
@@ -411,6 +415,48 @@ const planItemSchema = z.object({
 
 export type PlanItemInput = z.input<typeof planItemSchema>;
 
+const RECEPTION_STAGGER_MINUTES = 8 * 60 + 30;
+
+function hhmmToMinutes(v: string): number {
+  const [h, m] = v.split(":").map(Number);
+  return h * 60 + m;
+}
+
+function minutesToHhmm(total: number): string {
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+/**
+ * When a clinic requires 2 Receptionists on a day longer than 8h 30m (e.g. 08:30–17:30),
+ * split into one 8h 30m opening shift (08:30–17:00) and one 8h 30m closing shift (09:00–17:30)
+ * so both opening and closing always have reception coverage.
+ */
+function plannedShiftTimes(
+  localDate: string,
+  role: JobRole,
+  targetCount: number,
+  open: string | null,
+  close: string | null,
+): { start: Date | null; end: Date | null }[] {
+  if (!open || !close) {
+    return Array.from({ length: targetCount }, () => ({ start: null, end: null }));
+  }
+  if (role === "Receptionist" && targetCount === 2) {
+    const openMin = hhmmToMinutes(open);
+    const closeMin = hhmmToMinutes(close);
+    if (closeMin - openMin > RECEPTION_STAGGER_MINUTES) {
+      return [
+        shiftInstants(localDate, open, minutesToHhmm(openMin + RECEPTION_STAGGER_MINUTES)),
+        shiftInstants(localDate, minutesToHhmm(closeMin - RECEPTION_STAGGER_MINUTES), close),
+      ];
+    }
+  }
+  const full = shiftInstants(localDate, open, close);
+  return Array.from({ length: targetCount }, () => full);
+}
+
 /**
  * Save site working status & role staffing requirements for a roster week.
  * When syncSlots is true, generates missing unfilled shift slots (using plan/site hours)
@@ -494,28 +540,62 @@ export async function saveRosterPlan(
       const defaultHours = site.hours?.find((h) => h.day === dayOfWeek(p.localDate));
       const effectiveOpen = open ?? defaultHours?.open ?? null;
       const effectiveClose = close ?? defaultHours?.close ?? null;
-      const times =
-        effectiveOpen && effectiveClose
-          ? shiftInstants(p.localDate, effectiveOpen, effectiveClose)
-          : { start: null, end: null };
 
       for (const role of JOB_ROLES) {
         const target = cleanedReqs.find((r) => r.role === role)?.count ?? 0;
         const forRole = existing.filter((s) => s.role === role && s.status !== "closed");
         const diff = target - forRole.length;
+        const windows = plannedShiftTimes(p.localDate, role, target, effectiveOpen, effectiveClose);
 
         if (diff > 0) {
-          const docs = Array.from({ length: diff }, () => ({
-            rosterId: roster._id,
-            siteId: site._id,
-            role,
-            staffId: null,
-            status: "unfilled" as const,
-            localDate: p.localDate,
-            ...times,
-            note: "",
-            importedName: "",
-          }));
+          // If bumping an existing 1 unfilled slot to 2 staggered reception shifts, align the existing slot to the opening shift.
+          let startIdx = forRole.length;
+          if (role === "Receptionist" && target === 2 && forRole.length === 1) {
+            const first = forRole[0];
+            if (first.status === "unfilled") {
+              await Shift.updateOne(
+                { _id: first._id },
+                { $set: { start: windows[0].start, end: windows[0].end } },
+                { session },
+              );
+              startIdx = 1;
+            } else {
+              const firstStart = first.start ? utcToMelbourne(first.start).time : null;
+              const pickIdx = firstStart === effectiveOpen ? 1 : 0;
+              await Shift.insertMany(
+                [
+                  {
+                    rosterId: roster._id,
+                    siteId: site._id,
+                    role,
+                    staffId: null,
+                    status: "unfilled" as const,
+                    localDate: p.localDate,
+                    ...windows[pickIdx],
+                    note: "",
+                    importedName: "",
+                  },
+                ],
+                { session },
+              );
+              createdSlots += 1;
+              continue;
+            }
+          }
+          const docs = Array.from({ length: diff }, (_, i) => {
+            const win = windows[Math.min(startIdx + i, windows.length - 1)];
+            return {
+              rosterId: roster._id,
+              siteId: site._id,
+              role,
+              staffId: null,
+              status: "unfilled" as const,
+              localDate: p.localDate,
+              ...win,
+              note: "",
+              importedName: "",
+            };
+          });
           await Shift.insertMany(docs, { session });
           createdSlots += diff;
         } else if (diff < 0) {
@@ -677,9 +757,15 @@ export async function updateRosterDayStatus(actor: Actor, rosterId: string, rawI
         }
         remainingFilled += dayShifts.filter((s) => s.status === "filled" && !input.removeFilled).length;
       } else if (input.updateShiftTimes && open && close) {
-        const times = shiftInstants(input.localDate, open, close);
+        const activeRecs = dayShifts.filter((s) => s.status !== "closed" && s.role === "Receptionist");
+        const recWindows = plannedShiftTimes(input.localDate, "Receptionist", activeRecs.length, open, close);
+        const recIdxById = new Map(activeRecs.map((s, idx) => [String(s._id), idx]));
+        const defaultTimes = shiftInstants(input.localDate, open, close);
+
         for (const s of dayShifts) {
           if (s.status === "closed") continue;
+          const recIdx = recIdxById.get(String(s._id));
+          const times = recIdx !== undefined ? recWindows[recIdx] : defaultTimes;
           if (s.status === "filled" && s.staffId) {
             await lockStaffForBooking(s.staffId, session);
             await assertNoDoubleBooking(session, {

@@ -249,7 +249,15 @@ export async function runRosterChecks(
   for (const [k, days] of daysByPersonWeek) {
     const [staffId, weekStart] = k.split("|");
     if (!filledHere.some((x) => String(x.staffId) === staffId && mondayOf(x.localDate) === weekStart)) continue;
-    if (days.size > MAX_DAYS_PER_WEEK) {
+    const avail = availability.find((a) => String(a.staffId) === staffId && a.weekStart === weekStart);
+    if (avail?.maxDays != null && days.size > avail.maxDays) {
+      warn({
+        code: "over_max_days",
+        message: `${who(staffId)} is rostered ${days.size} day(s) in the week of ${formatDate(weekStart)} (max available is ${avail.maxDays}).`,
+        staffId,
+        localDate: weekStart,
+      });
+    } else if (days.size > MAX_DAYS_PER_WEEK) {
       warn({
         code: "over_5_days",
         message: `${who(staffId)} is rostered ${days.size} days in the week of ${formatDate(weekStart)} (more than 5).`,

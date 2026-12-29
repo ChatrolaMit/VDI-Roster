@@ -44,6 +44,7 @@ export function AvailabilityClient({
   team,
   receptionSummary,
   recentEmails,
+  initialSelectedStaffId,
   isAdmin,
 }: {
   weekStart: string;
@@ -52,9 +53,16 @@ export function AvailabilityClient({
   team: StaffAvailabilityView[];
   receptionSummary: ReceptionAvailabilitySummary;
   recentEmails: RecentEmailItem[];
+  initialSelectedStaffId?: string;
   isAdmin: boolean;
 }) {
-  const [editing, setEditing] = useState<StaffAvailabilityView | null>(initialMine ?? team[0] ?? null);
+  const [editing, setEditing] = useState<StaffAvailabilityView | null>(
+    () =>
+      (initialSelectedStaffId ? team.find((t) => t.staffId === initialSelectedStaffId) : null) ??
+      initialMine ??
+      team[0] ??
+      null,
+  );
   const [maxDays, setMaxDays] = useState<number | null>(() => editing?.maxDays ?? null);
   const [days, setDays] = useState(() => editing?.days ?? []);
   const [note, setNote] = useState(() => editing?.note ?? "");
@@ -89,8 +97,19 @@ export function AvailabilityClient({
     setDays((prev) => prev.map((d) => (d.day === day ? { ...d, [field]: value || null } : d)));
   };
 
+  const requiresMaxDays =
+    editing != null &&
+    editing.employmentType !== "full_time" &&
+    (!isAdmin || !editing.clinicalDefault);
+
   const save = () => {
     if (!editing) return;
+    if (requiresMaxDays && maxDays === null) {
+      setResult({
+        error: "Please select the maximum number of days you can work this week (0–7, e.g. for visa restrictions).",
+      });
+      return;
+    }
     start(async () => {
       const res = await saveAvailabilityAction({
         staffId: editing.staffId,
@@ -265,21 +284,28 @@ export function AvailabilityClient({
 
           {result && <Alert tone={result.error ? "bad" : "ok"}>{result.error ?? result.ok}</Alert>}
 
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+          <div className="rounded-lg border border-brand-200 bg-brand-50/40 p-3">
             <label className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <span className="text-sm font-medium text-slate-800">Number of days available to work this week</span>
+                <span className="text-sm font-medium text-slate-900">
+                  Maximum number of days you can work this week{requiresMaxDays ? " *" : ""}
+                </span>
                 <p className="text-xs text-slate-600">
-                  Limit how many days AI auto-scheduling can assign you, then tick the days you can work below.
+                  {requiresMaxDays
+                    ? "Required (especially if you have visa work-day restrictions). Choose how many days max you can work, then tick your available days below."
+                    : "Optional limit on how many days auto-scheduling can assign this week."}
                 </p>
               </div>
               <select
                 aria-label="Number of days available to work"
+                required={requiresMaxDays}
                 value={maxDays === null ? "" : String(maxDays)}
                 onChange={(e) => setMaxDays(e.target.value === "" ? null : Number(e.target.value))}
-                className={`${inputCls} w-52 bg-white`}
+                className={`${inputCls} w-60 bg-white`}
               >
-                <option value="">Any checked day (no limit)</option>
+                <option value="">
+                  {requiresMaxDays ? "-- Select max days (required) --" : "Any checked day (no limit)"}
+                </option>
                 {[1, 2, 3, 4, 5, 6, 7, 0].map((n) => (
                   <option key={n} value={n}>
                     {n === 0 ? "0 days (unavailable all week)" : `Up to ${n} day${n === 1 ? "" : "s"}`}
