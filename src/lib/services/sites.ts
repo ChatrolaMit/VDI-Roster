@@ -95,11 +95,12 @@ export async function createSite(actor: Actor, input: SiteInput) {
 
 export async function updateSite(actor: Actor, id: string, input: SiteInput) {
   assert(can.writeSites(actor));
+  if (!Types.ObjectId.isValid(id)) throw new NotFoundError("Site");
   const data = siteInput.parse(input);
   return withTransaction(async (session) => {
     const before = await Site.findById(id).session(session).lean();
     if (!before) throw new NotFoundError("Site");
-    const after = await Site.findByIdAndUpdate(id, { $set: data }, { new: true, runValidators: true, session }).lean();
+    const after = await Site.findByIdAndUpdate(id, { $set: data }, { returnDocument: "after", runValidators: true, session }).lean();
     await audit(actor, { action: "update", entity: "site", entityId: before._id, summary: `Edited site ${data.name}`, before, after }, session);
     return id;
   });
@@ -108,6 +109,7 @@ export async function updateSite(actor: Actor, id: string, input: SiteInput) {
 /** Rename a placeholder (e.g. "Reception Location 3") into a real site. */
 export async function renamePlaceholder(actor: Actor, id: string, newName: string, address = "") {
   assert(can.writeSites(actor));
+  if (!Types.ObjectId.isValid(id)) throw new NotFoundError("Site");
   const name = newName.trim();
   if (!name) throw new UserError("Enter the new site name.");
   return withTransaction(async (session) => {
@@ -117,7 +119,7 @@ export async function renamePlaceholder(actor: Actor, id: string, newName: strin
     const after = await Site.findByIdAndUpdate(
       id,
       { $set: { name, kind: "clinic", ...(address.trim() ? { address: address.trim() } : {}) } },
-      { new: true, runValidators: true, session },
+      { returnDocument: "after", runValidators: true, session },
     ).lean();
     await audit(actor, { action: "rename", entity: "site", entityId: before._id, summary: `Renamed ${before.name} to ${name}`, before, after }, session);
     return id;
@@ -130,6 +132,7 @@ export async function renamePlaceholder(actor: Actor, id: string, newName: strin
  */
 export async function mergeSite(actor: Actor, fromId: string, intoId: string) {
   assert(can.writeSites(actor));
+  if (!Types.ObjectId.isValid(fromId) || !Types.ObjectId.isValid(intoId)) throw new NotFoundError("Site");
   if (fromId === intoId) throw new UserError("Choose a different site to merge into.");
   return withTransaction(async (session) => {
     const from = await Site.findById(fromId).session(session).lean();

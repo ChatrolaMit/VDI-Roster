@@ -1148,7 +1148,7 @@ describe("roster planning, auto-assignment, and site changes", () => {
         note: "Should fail",
       }),
     ).rejects.toThrow(/approved and locked/);
-    await expect(clearAvailability(kiran, String(recDoc._id), week)).rejects.toThrow(/approved and locked/);
+    await expect(clearAvailability(kiran, String(recDoc._id), week)).rejects.toThrow(/locked/);
 
     // Non-admin cannot unlock or approve.
     await expect(setAvailabilityApproval(kiran, String(recDoc._id), week, false)).rejects.toThrow(/permission/);
@@ -1182,7 +1182,7 @@ describe("roster planning, auto-assignment, and site changes", () => {
     view = await getStaffAvailability(kiran, week);
     expect(view.rosterLocked).toBe(true);
     expect(view.locked).toBe(true);
-    await expect(clearAvailability(kiran, String(recDoc._id), week)).rejects.toThrow(/approved and locked/);
+    await expect(clearAvailability(kiran, String(recDoc._id), week)).rejects.toThrow(/locked/);
   });
 
   it("blocks non-admins from reading draft rosters or modifying shifts", async () => {

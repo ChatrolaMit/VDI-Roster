@@ -180,10 +180,30 @@ export async function runRosterChecks(
     const availDay = avail?.days.find((d) => d.day === dayOfWeek(x.localDate));
     if (avail && !availDay?.available) {
       warn({ code: "marked_unavailable", message: `${name} said they are not available on ${when(x.localDate)} (${where}).`, ...ref(x) });
+    } else if (availDay?.available && availDay.start && availDay.end && x.start && x.end) {
+      const sTime = utcToMelbourne(x.start).time;
+      const eTime = utcToMelbourne(x.end).time;
+      if (sTime < availDay.start || eTime > availDay.end) {
+        warn({
+          code: "outside_availability_hours",
+          message: `${name} is rostered ${sTime}–${eTime} on ${when(x.localDate)}, outside their available window (${availDay.start}–${availDay.end}).`,
+          ...ref(x),
+        });
+      }
     }
     const plan = plans.find((p) => String(p.siteId) === String(x.siteId) && p.localDate === x.localDate);
     if (plan && !plan.working) {
       warn({ code: "site_not_working", message: `${name} is rostered at ${siteName(x.siteId)} on ${when(x.localDate)}, which is marked not working.`, ...ref(x) });
+    } else if (plan?.working && plan.dayStatus === "reduced_hours" && plan.open && plan.close && x.start && x.end) {
+      const sTime = utcToMelbourne(x.start).time;
+      const eTime = utcToMelbourne(x.end).time;
+      if (sTime < plan.open || eTime > plan.close) {
+        warn({
+          code: "outside_clinic_hours",
+          message: `${name} is rostered ${sTime}–${eTime} at ${siteName(x.siteId)} on ${when(x.localDate)}, outside reduced hours (${plan.open}–${plan.close}).`,
+          ...ref(x),
+        });
+      }
     }
     if (
       roster.status === "published" &&

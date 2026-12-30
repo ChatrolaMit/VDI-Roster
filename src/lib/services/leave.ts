@@ -2,7 +2,7 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { LEAVE_TYPES } from "../constants";
 import { connectDb, withTransaction } from "../db";
-import { NotFoundError } from "../errors";
+import { NotFoundError, UserError } from "../errors";
 import { LeaveRequest } from "../models";
 import { assert, can, leaveScope, type Actor } from "../permissions";
 import { parseAnyDate } from "../time";
@@ -42,6 +42,7 @@ export async function listLeave(actor: Actor, opts: { staffId?: string } = {}): 
   const filter: Record<string, unknown> = { ...leaveScope(actor) };
   if (opts.staffId) {
     assert(can.readLeave(actor, opts.staffId));
+    if (!Types.ObjectId.isValid(opts.staffId)) throw new UserError("Invalid staff id.");
     filter.staffId = new Types.ObjectId(opts.staffId);
   }
   const docs = await LeaveRequest.find(filter).sort({ startDate: -1 }).lean();

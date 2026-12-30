@@ -130,7 +130,7 @@ async function calendarFor(siteId: string, testMode: boolean): Promise<string> {
       siteId,
       (async () => {
         const id = await calendarApi().createCalendar(`VDI Roster – ${site.name}`);
-        const updated = await Site.findOneAndUpdate({ _id: site._id, calendarId: null }, { $set: { calendarId: id } }, { new: true }).lean();
+        const updated = await Site.findOneAndUpdate({ _id: site._id, calendarId: null }, { $set: { calendarId: id } }, { returnDocument: "after" }).lean();
         return updated?.calendarId ?? (await Site.findById(site._id).lean())!.calendarId!;
       })().finally(() => creating.delete(siteId)),
     );
@@ -336,7 +336,10 @@ export async function checkGoogleForEdits(actor: Actor, opts: { rosterId?: strin
   if (!calendarReady()) return { ready: false, reason: calendarNotReadyReason() ?? "", checked: 0, conflicts: 0 };
   await connectDb();
   const filter: Record<string, unknown> = { status: "synced" };
-  if (opts.rosterId) filter.rosterId = new Types.ObjectId(opts.rosterId);
+  if (opts.rosterId) {
+    if (!Types.ObjectId.isValid(opts.rosterId)) throw new NotFoundError("Roster");
+    filter.rosterId = new Types.ObjectId(opts.rosterId);
+  }
   const records = await CalendarSync.find(filter).lean();
   const api = calendarApi();
   let conflicts = 0;
@@ -398,7 +401,10 @@ export async function getSyncOverview(actor: Actor, opts: { rosterId?: string } 
   await connectDb();
   const testMode = isTestMode();
   const rosterFilter: Record<string, unknown> = { status: "published" };
-  if (opts.rosterId) rosterFilter._id = new Types.ObjectId(opts.rosterId);
+  if (opts.rosterId) {
+    if (!Types.ObjectId.isValid(opts.rosterId)) throw new NotFoundError("Roster");
+    rosterFilter._id = new Types.ObjectId(opts.rosterId);
+  }
   const rosters = await Roster.find(rosterFilter).sort({ startDate: -1 }).limit(opts.rosterId ? 1 : 30).lean();
   const out: SyncOverview["rosters"] = [];
   for (const r of rosters) {

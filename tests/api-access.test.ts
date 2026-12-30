@@ -5,8 +5,8 @@
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotSignedInError, type Actor } from "@/lib/permissions";
-import { LeaveRequest } from "@/lib/models";
-import { actorFor, clearDb, makeSite, makeStaff, startDb, stopDb } from "./helpers/db";
+import { LeaveRequest, RosterVersion } from "@/lib/models";
+import { actorFor, clearDb, makeRoster, makeSite, makeStaff, startDb, stopDb } from "./helpers/db";
 
 const session = vi.hoisted(() => ({ actor: null as Actor | null }));
 vi.mock("@/lib/session", () => ({
@@ -30,6 +30,8 @@ const staffIdRoute = await import("@/app/api/staff/[id]/route");
 const leaveRoute = await import("@/app/api/leave/route");
 const leaveIdRoute = await import("@/app/api/leave/[id]/route");
 const sitesRoute = await import("@/app/api/sites/route");
+const exportRoute = await import("@/app/api/rosters/versions/[id]/export/route");
+const cronSyncRoute = await import("@/app/api/cron/sync/route");
 const { createStaff } = await import("@/lib/services/staff");
 
 const req = (path: string) => new NextRequest(`http://localhost${path}`);
@@ -187,5 +189,59 @@ describe("writes are checked on the server too", () => {
     const r = await call(bob, () => sitesRoute.GET());
     expect(r.status).toBe(200);
     expect(r.body.sites.length).toBe(2);
+  });
+
+  it("returns 400 instead of 500 for malformed staffId query param (admin)", async () => {
+    const r = await call(admin, () => leaveRoute.GET(req("/api/leave?staffId=not-an-id")));
+    expect(r.status).toBe(400);
+  });
+});
+
+describe("export and cron endpoints", () => {
+  it("restricts roster version export to admins only", async () => {
+    const roster = await makeRoster({ status: "published" });
+    const [ver] = await RosterVersion.create([
+      {
+        rosterId: roster._id,
+        version: 1,
+        publishedAt: new Date(),
+        publishedByName: "Admin",
+        roster: { name: roster.name, startDate: roster.startDate, weeks: 1 },
+        shifts: [],
+      },
+    ]);
+    const verId = String(ver._id);
+    const makeExportReq = () => new NextRequest(`http://localhost/api/rosters/versions/${verId}/export?format=xlsx`);
+
+    session.actor = null;
+    expect((await exportRoute.GET(makeExportReq(), ctx(verId))).status).toBe(401);
+
+    session.actor = alice;
+    expect((await exportRoute.GET(makeExportReq(), ctx(verId))).status).toBe(403);
+
+    session.actor = manager;
+    expect((await exportRoute.GET(makeExportReq(), ctx(verId))).status).toBe(403);
+
+    session.actor = admin;
+    const okRes = await exportRoute.GET(makeExportReq(), ctx(verId));
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("content-type")).toContain("spreadsheetml");
+  });
+
+  it("rejects /api/cron/sync when CRON_SECRET is unset or wrong", async () => {
+    const prev = process.env.CRON_SECRET;
+    try {
+      delete process.env.CRON_SECRET;
+      expect((await cronSyncRoute.GET(new NextRequest("http://localhost/api/cron/sync"))).status).toBe(401);
+
+      process.env.CRON_SECRET = "super-secret-value";
+      const wrong = new NextRequest("http://localhost/api/cron/sync", {
+        headers: { authorization: "Bearer wrong-value" },
+      });
+      expect((await cronSyncRoute.GET(wrong)).status).toBe(401);
+    } finally {
+      if (prev !== undefined) process.env.CRON_SECRET = prev;
+      else delete process.env.CRON_SECRET;
+    }
   });
 });

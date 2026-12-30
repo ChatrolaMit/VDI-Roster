@@ -58,30 +58,49 @@ async function Sites({ searchParams }: Pick<PageProps<"/sites">, "searchParams">
       {clinics.length === 0 && <EmptyState>No sites yet.</EmptyState>}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {clinics.map((s) => (
-          <Card key={s.id} className={s.active ? "" : "opacity-70"}>
-            <div className="flex items-start justify-between gap-2">
-              <h2 className="text-lg font-semibold">{s.name}</h2>
-              {!s.active && <Badge tone="muted">Inactive</Badge>}
-              {s.hours.length === 0 && <Badge tone="warn">No hours set</Badge>}
-            </div>
-            <p className="text-sm text-slate-600">{s.address || <em>No address yet</em>}</p>
-            <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-              {hoursSummary(s).map((r) => (
-                <div key={r.label} className="contents">
-                  <dt className="font-medium">{r.label}</dt>
-                  <dd className={r.text === "Closed" ? "text-slate-500" : ""}>{r.text}</dd>
+          <Card
+            key={s.id}
+            className={`flex flex-col justify-between transition-shadow hover:shadow-md ${s.active ? "" : "opacity-70"}`}
+          >
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <h2 className="text-lg font-bold tracking-tight text-brand-900">{s.name}</h2>
+                <div className="flex flex-wrap gap-1">
+                  {!s.active && <Badge tone="muted">Inactive</Badge>}
+                  {s.hours.length === 0 && <Badge tone="warn">No hours set</Badge>}
                 </div>
-              ))}
-            </dl>
-            {admin && s.requirements.length > 0 && (
-              <p className="mt-3 text-sm text-slate-600">
-                Needs set for {new Set(s.requirements.map((r) => r.day)).size} day(s).
+              </div>
+              <p className="mt-1 flex items-start gap-1.5 text-sm text-slate-600">
+                <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="mt-0.5 h-4 w-4 shrink-0 text-slate-400">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
+                  <circle cx="12" cy="10" r="2.5" />
+                </svg>
+                <span>{s.address || <em className="text-slate-400">No address yet</em>}</span>
               </p>
-            )}
+              <dl className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-1 text-sm tabular-nums">
+                {hoursSummary(s).map((r) => (
+                  <div key={r.label} className="flex items-center justify-between gap-4 py-1.5">
+                    <dt className="font-medium text-slate-700">{r.label}</dt>
+                    <dd className={r.text === "Closed" ? "text-slate-400" : "font-medium text-slate-900"}>{r.text}</dd>
+                  </div>
+                ))}
+              </dl>
+              {admin && s.requirements.length > 0 && (
+                <p className="mt-3 text-xs font-medium text-slate-500">
+                  Staffing requirements set for {new Set(s.requirements.map((r) => r.day)).size} day(s).
+                </p>
+              )}
+            </div>
             {admin && (
-              <Link href={`/sites/${s.id}`} className="mt-3 inline-block font-medium text-brand-700 underline">
-                Edit {s.name}
-              </Link>
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <Link
+                  href={`/sites/${s.id}`}
+                  className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:text-brand-900 hover:underline underline-offset-2"
+                >
+                  Edit {s.name}
+                  <span aria-hidden>→</span>
+                </Link>
+              </div>
             )}
           </Card>
         ))}

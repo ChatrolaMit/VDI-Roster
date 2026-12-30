@@ -137,6 +137,7 @@ export async function createStaff(actor: Actor, input: StaffInput) {
 
 export async function updateStaff(actor: Actor, id: string, input: StaffInput) {
   assert(can.writeStaff(actor));
+  if (!Types.ObjectId.isValid(id)) throw new NotFoundError("Staff member");
   const data = staffInput.parse(input);
   await connectDb();
   await checkSitesExist([...data.siteIds, ...data.managedSiteIds]);
@@ -149,9 +150,41 @@ export async function updateStaff(actor: Actor, id: string, input: StaffInput) {
     if (String(before._id) === actor.staffId && !data.active) {
       throw new UserError("You cannot deactivate yourself.");
     }
-    const after = await Staff.findByIdAndUpdate(id, { $set: data }, { new: true, runValidators: true, session }).lean();
+    const after = await Staff.findByIdAndUpdate(id, { $set: data }, { returnDocument: "after", runValidators: true, session }).lean();
     await audit(actor, { action: "update", entity: "staff", entityId: before._id, summary: `Edited ${data.name}`, before, after }, session);
     return String(before._id);
+  });
+}
+
+const rolesInput = z.array(z.enum(JOB_ROLES)).min(1, "Pick at least one role");
+
+/** Admin only: quickly update a staff member's assigned role(s) from the staff list. */
+export async function updateStaffRoles(actor: Actor, id: string, rawRoles: string[]): Promise<string[]> {
+  assert(can.writeStaff(actor));
+  if (!Types.ObjectId.isValid(id)) throw new NotFoundError("Staff member");
+  const roles = [...new Set(rolesInput.parse(rawRoles))];
+  await connectDb();
+  return withTransaction(async (session) => {
+    const before = await Staff.findById(id).session(session).lean();
+    if (!before) throw new NotFoundError("Staff member");
+    const after = await Staff.findByIdAndUpdate(
+      id,
+      { $set: { roles } },
+      { returnDocument: "after", runValidators: true, session },
+    ).lean();
+    await audit(
+      actor,
+      {
+        action: "update-roles",
+        entity: "staff",
+        entityId: before._id,
+        summary: `Updated roles for ${before.name}: ${roles.join(", ")}`,
+        before: { roles: before.roles },
+        after: { roles: after?.roles ?? roles },
+      },
+      session,
+    );
+    return [...(after?.roles ?? roles)];
   });
 }
 
@@ -267,7 +300,7 @@ export async function importStaffCsv(actor: Actor, csvText: string, commit: bool
         const before = await Staff.findById(v.existingId).session(session).lean();
         // Keep the existing access level of whoever is importing.
         const data = v.existingId === actor.staffId ? { ...v.data, access: "admin" as const, active: true } : v.data;
-        const after = await Staff.findByIdAndUpdate(v.existingId, { $set: data }, { new: true, runValidators: true, session }).lean();
+        const after = await Staff.findByIdAndUpdate(v.existingId, { $set: data }, { returnDocument: "after", runValidators: true, session }).lean();
         await audit(actor, { action: "import-update", entity: "staff", entityId: v.existingId, summary: `CSV line ${v.line}`, before, after }, session);
       } else {
         const [doc] = await Staff.create([v.data], { session });

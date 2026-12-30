@@ -25,9 +25,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Suspense fallback={<div className="h-16 bg-brand-800" />}>
           <SiteHeader />
         </Suspense>
-        <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+        <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 sm:px-6">
           {children}
         </main>
+        <footer className="border-t border-slate-200/70 bg-white/60 py-4 text-center text-xs text-slate-500">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 sm:px-6">
+            <span>Victoria Diagnostic Imaging · Staff Roster</span>
+            <span>No patient information is stored on this system</span>
+          </div>
+        </footer>
       </body>
     </html>
   );

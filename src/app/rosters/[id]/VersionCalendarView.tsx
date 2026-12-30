@@ -28,6 +28,7 @@ function buildCalendarFromVersion(v: VersionDetail): RosterCalendarView {
     .map(([id, name]) => ({
       id,
       name,
+      active: true,
       hours: [] as RosterCalendarView["sites"][number]["hours"],
       requirements: [] as RosterCalendarView["sites"][number]["requirements"],
     }));

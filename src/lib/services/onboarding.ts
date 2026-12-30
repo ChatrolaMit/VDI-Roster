@@ -130,6 +130,79 @@ export type OnboardingPortalView = {
   submittedAt: string | null;
 };
 
+export const adminOnboardingUpdateSchema = z.object({
+  fullName: z.string().trim().max(120).optional(),
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .refine((v) => v === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "Enter a valid email address")
+    .optional(),
+  dateOfBirth: optionalDate.optional(),
+  phone: z.string().trim().max(40).optional(),
+  currentAddress: z.string().trim().max(300).optional(),
+  emergencyContactName: z.string().trim().max(120).optional(),
+  emergencyContactRelation: z.string().trim().max(60).optional(),
+  emergencyContactPhone: z.string().trim().max(40).optional(),
+  tfn: z.string().trim().optional(),
+  superFundName: z.string().trim().max(120).optional(),
+  superMemberNumber: z.string().trim().max(80).optional(),
+  bankName: z.string().trim().max(100).optional(),
+  bankAccountName: z.string().trim().max(120).optional(),
+  bsb: z.string().trim().optional(),
+  bankAccountNumber: z.string().trim().optional(),
+  visaOrWorkRights: z.string().trim().max(200).optional(),
+  registrationNumber: z.string().trim().max(40).optional(),
+  registrationExpiry: optionalDate.optional(),
+  additionalInfo: z.string().trim().max(1000).optional(),
+  status: z.enum(["pending", "submitted"]).optional(),
+  usualDays: z
+    .array(
+      z.object({
+        day: z.number().int().min(1).max(7),
+        start: z.string().refine(isHHMM, "Use HH:mm"),
+        end: z.string().refine(isHHMM, "Use HH:mm"),
+      }),
+    )
+    .optional()
+    .superRefine((days, ctx) => {
+      if (!days) return;
+      const seen = new Set<number>();
+      for (const d of days) {
+        if (seen.has(d.day)) ctx.addIssue({ code: "custom", message: "Duplicate day selected" });
+        seen.add(d.day);
+        if (d.end <= d.start) {
+          ctx.addIssue({ code: "custom", message: "End time must be after start time" });
+        }
+      }
+    }),
+});
+
+export type AdminOnboardingUpdateInput = z.input<typeof adminOnboardingUpdateSchema>;
+
+export type OnboardingSummaryView = {
+  id: string;
+  status: "pending" | "submitted";
+  submittedAt: string | null;
+  fullName: string;
+  dateOfBirth: string;
+  currentAddress: string;
+  emergencyContactName: string;
+  emergencyContactRelation: string;
+  emergencyContactPhone: string;
+  hasTfn: boolean;
+  tfnMasked: string;
+  superFundName: string;
+  superMemberNumber: string;
+  bankName: string;
+  bankAccountName: string;
+  hasBankDetails: boolean;
+  bsbMasked: string;
+  bankAccountMasked: string;
+  visaOrWorkRights: string;
+  additionalInfo: string;
+};
+
 export type OnboardingAdminRow = OnboardingPortalView & {
   id: string;
   staffId: string;
@@ -485,12 +558,8 @@ export async function submitOnboardingByToken(rawToken: string, rawInput: Onboar
     const staff = await Staff.findById(doc.staffId).session(session);
     if (!staff) throw new NotFoundError("Staff member");
 
-    if (data.email !== doc.email) {
-      const collision = await Staff.findOne({ email: data.email, _id: { $ne: staff._id } }).session(session).lean();
-      if (collision) throw new UserError(`Another staff member already uses ${data.email}.`);
-      staff.email = data.email;
-      doc.email = data.email;
-    }
+    // Login email is locked to the invited address; only admins can change staff.email.
+    doc.email = staff.email;
 
     doc.fullName = data.fullName;
     doc.dateOfBirth = data.dateOfBirth;
@@ -584,6 +653,42 @@ export async function submitOnboardingByToken(rawToken: string, rawInput: Onboar
   return toPortalView(updated.doc, updated.roles);
 }
 
+/** Build a safe, masked onboarding summary for profile pages (never includes raw TFN/BSB/Account or ciphertext). */
+export function toOnboardingSummary(doc: Record<string, unknown>): OnboardingSummaryView {
+  return {
+    id: String(doc._id ?? ""),
+    status: (doc.status as "pending" | "submitted") ?? "pending",
+    submittedAt: doc.submittedAt ? new Date(doc.submittedAt as Date).toISOString() : null,
+    fullName: String(doc.fullName ?? ""),
+    dateOfBirth: doc.dateOfBirth ? formatDate(String(doc.dateOfBirth)) : "",
+    currentAddress: String(doc.currentAddress ?? ""),
+    emergencyContactName: String(doc.emergencyContactName ?? ""),
+    emergencyContactRelation: String(doc.emergencyContactRelation ?? ""),
+    emergencyContactPhone: String(doc.emergencyContactPhone ?? ""),
+    hasTfn: Boolean(doc.tfnEncrypted),
+    tfnMasked: doc.tfnLast3 ? maskTail(`******${String(doc.tfnLast3)}`, 3) : "",
+    superFundName: String(doc.superFundName ?? ""),
+    superMemberNumber: String(doc.superMemberNumber ?? ""),
+    bankName: String(doc.bankName ?? ""),
+    bankAccountName: String(doc.bankAccountName ?? ""),
+    hasBankDetails: Boolean(doc.bankBsbEncrypted && doc.bankAccountEncrypted),
+    bsbMasked: doc.bankBsbLast3 ? maskTail(`***${String(doc.bankBsbLast3)}`, 3) : "",
+    bankAccountMasked: doc.bankAccountLast3 ? maskTail(`******${String(doc.bankAccountLast3)}`, 3) : "",
+    visaOrWorkRights: String(doc.visaOrWorkRights ?? ""),
+    additionalInfo: String(doc.additionalInfo ?? ""),
+  };
+}
+
+/** Admin only: fetch the masked onboarding summary for one staff member's profile page. */
+export async function getOnboardingSummaryForAdmin(actor: Actor, staffId: string): Promise<OnboardingSummaryView | null> {
+  assert(can.readFullStaffRecord(actor));
+  if (!Types.ObjectId.isValid(staffId)) return null;
+  await connectDb();
+  const doc = await StaffOnboarding.findOne({ staffId: new Types.ObjectId(staffId) }).sort({ createdAt: -1 }).lean();
+  if (!doc) return null;
+  return toOnboardingSummary(doc as unknown as Record<string, unknown>);
+}
+
 /** Admin only: list all staff onboarding invites and submitted profiles (sensitive values masked). */
 export async function listOnboardingsForAdmin(actor: Actor): Promise<OnboardingAdminRow[]> {
   assert(can.readFullStaffRecord(actor));
@@ -635,4 +740,162 @@ export async function getOnboardingDetailForAdmin(actor: Actor, onboardingId: st
     bsb: decryptSecret(doc.bankBsbEncrypted ?? ""),
     bankAccountNumber: decryptSecret(doc.bankAccountEncrypted ?? ""),
   };
+}
+
+/**
+ * Admin only: update (or create) onboarding details for any staff member.
+ * Blank TFN / BSB / Account inputs keep the existing encrypted values intact.
+ * Syncs profile fields back to the Staff record and records only changed field names in the audit log.
+ */
+export async function updateOnboardingForAdmin(
+  actor: Actor,
+  staffId: string,
+  rawInput: AdminOnboardingUpdateInput,
+): Promise<OnboardingSummaryView> {
+  assert(can.writeStaff(actor));
+  if (!Types.ObjectId.isValid(staffId)) throw new NotFoundError("Staff member");
+  const data = adminOnboardingUpdateSchema.parse(rawInput);
+
+  if (data.dateOfBirth && data.dateOfBirth >= todayInMelbourne()) {
+    throw new UserError("Date of birth must be in the past.");
+  }
+
+  const tfnDigits = (data.tfn ?? "").replace(/\s+/g, "");
+  if (tfnDigits && !/^\d{8,9}$/.test(tfnDigits)) {
+    throw new UserError("Tax File Number (TFN) must be 8 or 9 digits.");
+  }
+  const bsbDigits = (data.bsb ?? "").replace(/[\s-]+/g, "");
+  if (bsbDigits && !/^\d{6}$/.test(bsbDigits)) {
+    throw new UserError("BSB Number must be 6 digits (e.g. 063-000).");
+  }
+  const accountDigits = (data.bankAccountNumber ?? "").replace(/[\s-]+/g, "");
+  if (accountDigits && !/^\d{6,10}$/.test(accountDigits)) {
+    throw new UserError("Account Number must be 6 to 10 digits.");
+  }
+  const bsbFormatted = bsbDigits ? `${bsbDigits.slice(0, 3)}-${bsbDigits.slice(3)}` : "";
+
+  await connectDb();
+  return withTransaction(async (session) => {
+    const staff = await Staff.findById(staffId).session(session);
+    if (!staff) throw new NotFoundError("Staff member");
+
+    let doc = await StaffOnboarding.findOne({ staffId: staff._id }).sort({ createdAt: -1 }).session(session);
+    const isNew = !doc;
+    if (!doc) {
+      const [created] = await StaffOnboarding.create(
+        [
+          {
+            staffId: staff._id,
+            email: staff.email,
+            tokenHash: sha256Hex(randomBytes(32).toString("base64url")),
+            expiresAt: new Date(Date.now() + INVITE_TTL_DAYS * 86_400_000),
+            status: data.status ?? "submitted",
+            submittedAt: (data.status ?? "submitted") === "submitted" ? new Date() : null,
+            fullName: staff.name,
+            phone: staff.phone ?? "",
+            registrationNumber: staff.registrationNumber ?? "",
+            registrationExpiry: staff.registrationExpiry ?? null,
+          },
+        ],
+        { session },
+      );
+      doc = created;
+    }
+
+    const changed: string[] = [];
+    const setStr = (field: "fullName" | "phone" | "currentAddress" | "emergencyContactName" | "emergencyContactRelation" | "emergencyContactPhone" | "superFundName" | "superMemberNumber" | "bankName" | "bankAccountName" | "visaOrWorkRights" | "registrationNumber" | "additionalInfo", val: string | undefined) => {
+      if (val === undefined) return;
+      if (doc[field] !== val) {
+        doc[field] = val;
+        changed.push(field);
+      }
+    };
+
+    if (data.email !== undefined && data.email !== "" && data.email !== staff.email) {
+      const collision = await Staff.findOne({ email: data.email, _id: { $ne: staff._id } }).session(session).lean();
+      if (collision) throw new UserError(`Another staff member already uses ${data.email}.`);
+      staff.email = data.email;
+      doc.email = data.email;
+      changed.push("email");
+    } else if (doc.email !== staff.email) {
+      doc.email = staff.email;
+    }
+
+    setStr("fullName", data.fullName);
+    setStr("phone", data.phone);
+    setStr("currentAddress", data.currentAddress);
+    setStr("emergencyContactName", data.emergencyContactName);
+    setStr("emergencyContactRelation", data.emergencyContactRelation);
+    setStr("emergencyContactPhone", data.emergencyContactPhone);
+    setStr("superFundName", data.superFundName);
+    setStr("superMemberNumber", data.superMemberNumber);
+    setStr("bankName", data.bankName);
+    setStr("bankAccountName", data.bankAccountName);
+    setStr("visaOrWorkRights", data.visaOrWorkRights);
+    setStr("registrationNumber", data.registrationNumber);
+    setStr("additionalInfo", data.additionalInfo);
+
+    if (data.dateOfBirth !== undefined && doc.dateOfBirth !== (data.dateOfBirth || null)) {
+      doc.dateOfBirth = data.dateOfBirth || null;
+      changed.push("dateOfBirth");
+    }
+    if (data.registrationExpiry !== undefined && doc.registrationExpiry !== (data.registrationExpiry || null)) {
+      doc.registrationExpiry = data.registrationExpiry || null;
+      changed.push("registrationExpiry");
+    }
+    if (data.usualDays !== undefined) {
+      doc.set("usualDays", data.usualDays);
+      staff.set("usualDays", data.usualDays);
+      changed.push("usualDays");
+    }
+
+    if (tfnDigits) {
+      doc.tfnEncrypted = encryptSecret(tfnDigits);
+      doc.tfnLast3 = tfnDigits.slice(-3);
+      changed.push("tfn");
+    }
+    if (bsbFormatted) {
+      doc.bankBsbEncrypted = encryptSecret(bsbFormatted);
+      doc.bankBsbLast3 = bsbDigits.slice(-3);
+      changed.push("bsb");
+    }
+    if (accountDigits) {
+      doc.bankAccountEncrypted = encryptSecret(accountDigits);
+      doc.bankAccountLast3 = accountDigits.slice(-3);
+      changed.push("bankAccountNumber");
+    }
+
+    if (data.status && data.status !== doc.status) {
+      doc.status = data.status;
+      if (data.status === "submitted" && !doc.submittedAt) {
+        doc.submittedAt = new Date();
+      }
+      changed.push("status");
+    }
+
+    await doc.save({ session });
+
+    // Keep linked Staff record aligned with core identity/contact fields.
+    if (data.fullName !== undefined && data.fullName.length > 0) staff.name = data.fullName;
+    if (data.phone !== undefined) staff.phone = data.phone;
+    if (data.registrationNumber !== undefined) staff.registrationNumber = data.registrationNumber;
+    if (data.registrationExpiry !== undefined) staff.registrationExpiry = data.registrationExpiry || null;
+    if ((data.phone && data.phone.length > 0) || (data.email && data.email.length > 0)) {
+      staff.placeholderContact = false;
+    }
+    await staff.save({ session });
+
+    await audit(
+      actor,
+      {
+        action: "onboarding-update-by-admin",
+        entity: "staff",
+        entityId: staff._id,
+        summary: `${isNew ? "Created" : "Updated"} onboarding details for ${staff.name}${changed.length ? ` (${changed.join(", ")})` : ""}`,
+      },
+      session,
+    );
+
+    return toOnboardingSummary(doc.toObject() as unknown as Record<string, unknown>);
+  });
 }

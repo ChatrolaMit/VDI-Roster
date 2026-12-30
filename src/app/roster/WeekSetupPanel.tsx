@@ -48,10 +48,11 @@ export function WeekSetupPanel({
   const [result, setResult] = useState<RosterActionResult | null>(null);
   const [pending, start] = useTransition();
 
+  const activeSites = calendar.sites.filter((s) => s.active !== false);
   const visibleSites =
     showAllBranches || selectedSiteId === "all"
-      ? calendar.sites
-      : calendar.sites.filter((s) => s.id === selectedSiteId);
+      ? activeSites
+      : activeSites.filter((s) => s.id === selectedSiteId);
 
   const toggleWorking = (siteId: string, localDate: string, working: boolean) => {
     const k = `${siteId}_${localDate}`;
@@ -95,7 +96,7 @@ export function WeekSetupPanel({
 
   const submit = (syncSlots: boolean) => {
     const existingByKey = new Map(calendar.plans.map((p) => [`${p.siteId}_${p.localDate}`, p]));
-    const payload = calendar.sites.flatMap((site) =>
+    const payload = activeSites.flatMap((site) =>
       calendar.dates.map((localDate) => {
         const cell = draft[`${site.id}_${localDate}`] ?? {
           working: false,

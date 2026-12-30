@@ -7,7 +7,10 @@ import { describeError } from "@/lib/errors";
 import {
   getOnboardingDetailForAdmin,
   sendOnboardingInvite,
+  updateOnboardingForAdmin,
+  type AdminOnboardingUpdateInput,
   type OnboardingSensitiveAdminView,
+  type OnboardingSummaryView,
 } from "@/lib/services/onboarding";
 import { requireApiActor } from "@/lib/session";
 import { resolveAppBaseUrl } from "@/lib/url";
@@ -60,6 +63,23 @@ export async function revealOnboardingAction(
   try {
     const actor = await requireApiActor();
     return { detail: await getOnboardingDetailForAdmin(actor, onboardingId) };
+  } catch (err) {
+    return { error: describeError(err).message };
+  }
+}
+
+export async function updateOnboardingAdminAction(
+  staffId: string,
+  input: AdminOnboardingUpdateInput,
+): Promise<{ error?: string; ok?: string; summary?: OnboardingSummaryView }> {
+  try {
+    const actor = await requireApiActor();
+    const summary = await updateOnboardingForAdmin(actor, staffId, input);
+    revalidatePath("/staff");
+    revalidatePath(`/staff/${staffId}`);
+    revalidatePath("/staff/onboarding");
+    revalidatePath("/profile");
+    return { ok: "Onboarding details saved.", summary };
   } catch (err) {
     return { error: describeError(err).message };
   }

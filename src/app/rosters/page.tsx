@@ -74,6 +74,7 @@ async function Content({ searchParams }: Pick<PageProps<"/rosters">, "searchPara
             {sites.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
+                {s.active ? "" : " (inactive)"}
               </option>
             ))}
           </select>

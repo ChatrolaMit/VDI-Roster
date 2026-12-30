@@ -58,12 +58,15 @@ export async function sendReceptionAvailabilityEmails(
   const staffFilter: Record<string, unknown> = {
     active: true,
     access: { $ne: "admin" },
-    employmentType: { $ne: "full_time" },
   };
   if (validStaffIds.length > 0) {
+    // Explicit selection honors the admin's choice (including full-time staff if ticked).
     staffFilter._id = { $in: validStaffIds.map((id) => new Types.ObjectId(id)) };
-  } else if (!opts.includeClinical) {
-    staffFilter.roles = "Receptionist";
+  } else {
+    staffFilter.employmentType = { $ne: "full_time" };
+    if (!opts.includeClinical) {
+      staffFilter.roles = "Receptionist";
+    }
   }
 
   const receptionists = await Staff.find(staffFilter, { name: 1, email: 1, placeholderContact: 1 })

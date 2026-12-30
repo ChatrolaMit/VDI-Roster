@@ -31,31 +31,41 @@ export async function SiteHeader() {
   }
 
   return (
-    <header className="bg-brand-800 text-white shadow">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
-        <Link href="/" className="flex items-center gap-3 font-semibold">
+    <header className="sticky top-0 z-30 border-b border-white/10 bg-gradient-to-r from-brand-900 via-brand-800 to-[#0a5479] text-white shadow-md shadow-brand-900/10">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 sm:px-6">
+        <Link href="/" className="group flex items-center gap-2.5 rounded-lg py-0.5 pr-2 transition-opacity hover:opacity-95">
           {hasLogo ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src="/logo.png" alt="Victoria Diagnostic Imaging" className="h-9 w-auto rounded bg-white p-1" />
+            <img src="/logo.png" alt="Victoria Diagnostic Imaging" className="h-9 w-auto rounded-lg bg-white p-1 shadow-sm" />
           ) : (
-            <span aria-hidden className="grid h-9 w-9 place-items-center rounded-lg bg-white text-sm font-bold text-brand-800">
+            <span
+              aria-hidden
+              className="grid h-9 w-9 place-items-center rounded-lg bg-white text-xs font-extrabold tracking-tight text-brand-900 shadow-sm ring-1 ring-white/30"
+            >
               VDI
             </span>
           )}
-          <span className="text-lg">Roster</span>
+          <span className="leading-tight">
+            <span className="block text-base font-bold tracking-tight">Roster</span>
+            <span className="hidden text-[11px] font-medium text-brand-100/90 lg:block">
+              Victoria Diagnostic Imaging
+            </span>
+          </span>
         </Link>
+
         {actor && <NavLinks items={items} />}
+
         {actor && (
-          <div className="ml-auto flex items-center gap-3 text-sm">
+          <div className="ml-auto flex items-center gap-2 text-sm">
             <Link
               href="/profile"
               aria-label="Open my profile"
-              className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-white/10"
+              className="flex items-center gap-2 rounded-full bg-white/10 py-1 pl-1.5 pr-3 ring-1 ring-white/15 transition-colors hover:bg-white/20"
               title="Open my profile"
             >
               <StaffAvatar name={actor.name} image={actor.image} size="xs" />
-              <span className="hidden sm:inline">
-                {actor.name} <span className="text-brand-100">· {ACCESS_LABELS[actor.access]}</span>
+              <span className="hidden sm:inline font-medium">
+                {actor.name} <span className="font-normal text-brand-100/90">· {ACCESS_LABELS[actor.access]}</span>
               </span>
             </Link>
             <form
@@ -64,14 +74,25 @@ export async function SiteHeader() {
                 await signOut({ redirectTo: "/signin" });
               }}
             >
-              <button className="rounded-md border border-white/40 px-3 py-1.5 hover:bg-white/10">Sign out</button>
+              <button className="cursor-pointer rounded-full border border-white/25 px-3 py-1.5 text-xs font-medium text-white/95 transition-colors hover:border-white/50 hover:bg-white/15">
+                Sign out
+              </button>
             </form>
           </div>
         )}
       </div>
+
       {actor?.access === "admin" && isTestMode() && (
-        <div className="bg-amber-300 px-4 py-1.5 text-center text-sm font-semibold text-amber-950" role="status">
-          TEST MODE: calendar events go to the test calendar and all emails go to you. Real staff are not contacted.
+        <div
+          className="border-t border-amber-400/40 bg-amber-50 px-4 py-1.5 text-center text-xs font-medium text-amber-950"
+          role="status"
+        >
+          <span className="inline-flex items-center gap-2">
+            <span aria-hidden className="h-2 w-2 rounded-full bg-amber-500" />
+            <span>
+              <strong>Test Mode active:</strong> calendar events go to the test calendar and emails are routed to you only.
+            </span>
+          </span>
         </div>
       )}
     </header>

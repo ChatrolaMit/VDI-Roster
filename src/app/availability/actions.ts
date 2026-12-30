@@ -112,7 +112,7 @@ export async function sendReceptionAvailabilityEmailsAction(
     refresh();
 
     if (summary.totalMatched === 0) {
-      return { ok: "No matching active receptionists to email.", emailSummary: summary };
+      return { ok: "No matching staff to email.", emailSummary: summary };
     }
     const modeNote =
       summary.mode === "test_log"

@@ -45,12 +45,17 @@ export class GoogleApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public reason?: string,
   ) {
     super(message);
   }
   /** Worth retrying later (network, rate limit, Google outage). */
   get temporary() {
-    return this.status === 0 || this.status === 429 || this.status >= 500 || this.status === 403;
+    if (this.status === 0 || this.status === 429 || this.status >= 500) return true;
+    if (this.status === 403) {
+      return this.reason === "rateLimitExceeded" || this.reason === "userRateLimitExceeded" || /rate limit|quota/i.test(this.message);
+    }
+    return false;
   }
 }
 
@@ -100,8 +105,11 @@ async function call<T>(method: string, url: string, body?: unknown, headers: Rec
     throw new GoogleApiError(0, `Could not reach Google: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (res.status === 204) return undefined as T;
-  const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-  if (!res.ok) throw new GoogleApiError(res.status, data.error?.message || `Google returned ${res.status}`);
+  const data = (await res.json().catch(() => ({}))) as { error?: { message?: string; errors?: { reason?: string }[] } };
+  if (!res.ok) {
+    const reason = data.error?.errors?.[0]?.reason;
+    throw new GoogleApiError(res.status, data.error?.message || `Google returned ${res.status}`, reason);
+  }
   return data as T;
 }
 

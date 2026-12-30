@@ -1,15 +1,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { EmailLog, Staff, StaffOnboarding } from "@/lib/models";
+import { AuditLog, EmailLog, Staff, StaffOnboarding } from "@/lib/models";
 import { deliverEmail } from "@/lib/mail";
 import { ctaButtonHtml, renderBrandedEmail, TEST_MODE_SLOT } from "@/lib/email-template";
 import { resolveAppBaseUrl } from "@/lib/url";
 import {
   getOnboardingDetailForAdmin,
   getOnboardingPortalByToken,
+  getOnboardingSummaryForAdmin,
   listOnboardingsForAdmin,
   sendOnboardingInvite,
   submitOnboardingByToken,
+  updateOnboardingForAdmin,
 } from "@/lib/services/onboarding";
+import { getOwnProfile } from "@/lib/services/profile";
 import { actorFor, clearDb, makeStaff, startDb, stopDb } from "./helpers/db";
 
 beforeAll(startDb);
@@ -72,7 +75,8 @@ describe("staff onboarding workflow & security", () => {
       fullName: "Meera Patel",
       dateOfBirth: "15/06/1998",
       phone: "0412 345 678",
-      email: "meera.starter@vicimaging.com.au",
+      // Attempting to change email on self-service form must NOT overwrite login email.
+      email: "different.email@evil.example",
       currentAddress: "10 Station St, Carrum Downs VIC 3201",
       emergencyContactName: "Rohan Patel",
       emergencyContactRelation: "Partner",
@@ -105,9 +109,10 @@ describe("staff onboarding workflow & security", () => {
     expect(JSON.stringify(submitted)).not.toContain("123456789");
     expect(JSON.stringify(submitted)).not.toContain("12345678");
 
-    // Staff record synced automatically with Full Name, Phone, and available work days.
+    // Staff record synced automatically with Full Name, Phone, and available work days — login email stays locked.
     const syncedStaff = await Staff.findById(invite.staffId).lean();
     expect(syncedStaff?.name).toBe("Meera Patel");
+    expect(syncedStaff?.email).toBe("meera.starter@vicimaging.com.au");
     expect(syncedStaff?.phone).toBe("0412 345 678");
     expect(syncedStaff?.usualDays).toEqual([
       { day: 1, start: "08:30", end: "17:00" },
@@ -133,6 +138,32 @@ describe("staff onboarding workflow & security", () => {
     expect(detail.bankAccountNumber).toBe("12345678");
     expect(detail.visaOrWorkRights).toBe("Student Visa (max 2 days/wk during term)");
     expect(detail.additionalInfo).toBe("Size M uniform");
+
+    // 6b. Profile & admin staff summary expose required onboarding data with masked payroll fields only.
+    const meeraActor = actorFor(syncedStaff!);
+    const ownProfile = await getOwnProfile(meeraActor);
+    expect(ownProfile.onboarding).toMatchObject({
+      status: "submitted",
+      fullName: "Meera Patel",
+      dateOfBirth: "15/06/1998",
+      currentAddress: "10 Station St, Carrum Downs VIC 3201",
+      emergencyContactName: "Rohan Patel",
+      superFundName: "AustralianSuper",
+      bankName: "Commonwealth Bank",
+      hasTfn: true,
+      hasBankDetails: true,
+    });
+    expect(ownProfile.onboarding?.tfnMasked).toMatch(/789$/);
+    expect(ownProfile.onboarding?.bsbMasked).toMatch(/000$/);
+    expect(ownProfile.onboarding?.bankAccountMasked).toMatch(/678$/);
+    expect(JSON.stringify(ownProfile)).not.toContain("123456789");
+    expect(JSON.stringify(ownProfile)).not.toContain("12345678");
+
+    await expect(getOnboardingSummaryForAdmin(worker, invite.staffId)).rejects.toThrow(/permission/);
+    const adminSummary = await getOnboardingSummaryForAdmin(admin, invite.staffId);
+    expect(adminSummary?.superFundName).toBe("AustralianSuper");
+    expect(JSON.stringify(adminSummary)).not.toContain("123456789");
+    expect(JSON.stringify(adminSummary)).not.toContain("12345678");
 
     // 7. Used onboarding token no longer exposes PII or allows overwrites until Admin resends a fresh token.
     const replayView = await getOnboardingPortalByToken(token);
@@ -160,6 +191,58 @@ describe("staff onboarding workflow & security", () => {
         bankAccountNumber: "99999999",
       }),
     ).rejects.toThrow(/already been submitted/);
+
+    // 8. Admin can edit onboarding details for any staff member (preserving blank secrets and never auditing plaintext).
+    await expect(updateOnboardingForAdmin(worker, invite.staffId, { currentAddress: "Hack St" })).rejects.toThrow(/permission/);
+    await expect(updateOnboardingForAdmin(admin, invite.staffId, { email: "existing@vicimaging.com.au" })).rejects.toThrow(/already uses/);
+
+    const updatedSummary = await updateOnboardingForAdmin(admin, invite.staffId, {
+      fullName: "Meera K. Patel",
+      currentAddress: "25 Bay Rd, Frankston VIC 3199",
+      superFundName: "Hostplus",
+      additionalInfo: "Updated uniform size L",
+      // Leave tfn/bsb/bankAccountNumber blank -> existing encrypted values must be kept.
+      tfn: "",
+      bsb: "",
+      bankAccountNumber: "",
+    });
+    expect(updatedSummary.fullName).toBe("Meera K. Patel");
+    expect(updatedSummary.currentAddress).toBe("25 Bay Rd, Frankston VIC 3199");
+    expect(updatedSummary.superFundName).toBe("Hostplus");
+    expect(updatedSummary.hasTfn).toBe(true);
+    expect(updatedSummary.tfnMasked).toMatch(/789$/);
+    expect((await Staff.findById(invite.staffId).lean())?.name).toBe("Meera K. Patel");
+
+    const afterPreserve = await getOnboardingDetailForAdmin(admin, invite.onboardingId);
+    expect(afterPreserve.tfn).toBe("123456789");
+    expect(afterPreserve.bsb).toBe("063-000");
+    expect(afterPreserve.bankAccountNumber).toBe("12345678");
+
+    // Admin replaces payroll numbers -> new values encrypt cleanly and never appear in audit log.
+    await updateOnboardingForAdmin(admin, invite.staffId, {
+      tfn: "987654321",
+      bsb: "083004",
+      bankAccountNumber: "87654321",
+    });
+    const afterRotate = await getOnboardingDetailForAdmin(admin, invite.onboardingId);
+    expect(afterRotate.tfn).toBe("987654321");
+    expect(afterRotate.bsb).toBe("083-004");
+    expect(afterRotate.bankAccountNumber).toBe("87654321");
+    const editAudits = await AuditLog.find({ action: "onboarding-update-by-admin" }).lean();
+    expect(editAudits.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.stringify(editAudits)).not.toContain("987654321");
+    expect(JSON.stringify(editAudits)).not.toContain("87654321");
+
+    // Admin can also create/edit onboarding details directly for someone with no invite record yet.
+    const createdForExisting = await updateOnboardingForAdmin(admin, worker.staffId!, {
+      fullName: "Existing Updated",
+      dateOfBirth: "10/02/1995",
+      currentAddress: "5 High St, Berwick VIC 3806",
+      superFundName: "ART",
+    });
+    expect(createdForExisting.status).toBe("submitted");
+    expect(createdForExisting.superFundName).toBe("ART");
+    expect((await getOwnProfile(worker)).onboarding?.currentAddress).toBe("5 High St, Berwick VIC 3806");
 
     // Admin resends invite -> rotates token and invalidates the old token.
     const reInvite = await sendOnboardingInvite(admin, { email: "meera.starter@vicimaging.com.au" });

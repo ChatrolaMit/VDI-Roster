@@ -73,6 +73,7 @@ export type RosterCalendarView = {
   sites: {
     id: string;
     name: string;
+    active: boolean;
     hours: { day: DayNumber; open: string; close: string }[];
     requirements: { day: DayNumber; role: JobRole; count: number }[];
   }[];
@@ -218,7 +219,7 @@ export async function getRosterCalendar(actor: Actor, rosterId: string): Promise
   const endDate = dates[dates.length - 1];
 
   const admin = isAdmin(actor);
-  const showRequirements = admin || isSiteManager(actor);
+  const managedSiteIds = new Set(isSiteManager(actor) ? actor.managedSiteIds.map(String) : []);
   const [allShiftDocs, planDocs, allClinics] = await Promise.all([
     admin ? Shift.find({ rosterId: roster._id }).sort({ localDate: 1, role: 1 }).lean() : loadPublishedShifts([roster]),
     RosterPlan.find({ rosterId: roster._id }).lean(),
@@ -226,18 +227,26 @@ export async function getRosterCalendar(actor: Actor, rosterId: string): Promise
   ]);
 
   // Non-admins only receive the shifts they are allowed to see, and only those sites.
-  const shiftDocs = visibleShifts(actor, allShiftDocs);
-  const visibleSiteIds = new Set([...shiftDocs.map((s) => String(s.siteId)), ...actor.managedSiteIds.map(String)]);
+  const isPublished = roster.status === "published";
+  const visibleShiftsRaw = visibleShifts(actor, allShiftDocs);
+  const visibleSiteIds = new Set([...visibleShiftsRaw.map((s) => String(s.siteId)), ...actor.managedSiteIds.map(String)]);
   const activeClinics = admin ? allClinics : allClinics.filter((s) => visibleSiteIds.has(String(s._id)));
   const activeSiteIds = new Set(activeClinics.map((s) => String(s._id)));
-  const extraSiteIds = [...new Set(shiftDocs.map((s) => String(s.siteId)))].filter((id) => !activeSiteIds.has(id));
+
+  // Inactive sites never appear on draft/un-published calendars or in clinic needs.
+  // For historical published rosters, keep them only to display existing past shifts (flagged active: false).
+  const extraSiteIds = isPublished
+    ? [...new Set(visibleShiftsRaw.map((s) => String(s.siteId)))].filter((id) => !activeSiteIds.has(id))
+    : [];
   const extraSites = extraSiteIds.length > 0 ? await Site.find({ _id: { $in: extraSiteIds } }).lean() : [];
   const allSites = [...activeClinics, ...extraSites];
+  const allowedSiteIds = new Set(allSites.map((s) => String(s._id)));
+  const shiftDocs = isPublished ? visibleShiftsRaw : visibleShiftsRaw.filter((s) => allowedSiteIds.has(String(s.siteId)));
   const siteById = new Map(allSites.map((s) => [String(s._id), s]));
 
   const planByKey = new Map(planDocs.map((p) => [`${String(p.siteId)}_${p.localDate}`, p]));
   const plans: SitePlanView[] = [];
-  for (const site of allSites) {
+  for (const site of activeClinics) {
     const defaults = defaultPlansForSiteWeek(site, dates);
     for (const def of defaults) {
       const saved = planByKey.get(`${def.siteId}_${def.localDate}`);
@@ -251,7 +260,7 @@ export async function getRosterCalendar(actor: Actor, rosterId: string): Promise
           open: saved.open ?? (saved.working ? def.open : null),
           close: saved.close ?? (saved.working ? def.close : null),
           note: saved.note ?? "",
-          requirements: showRequirements
+          requirements: admin || managedSiteIds.has(def.siteId)
             ? (saved.requirements ?? []).map((r) => ({ role: r.role as JobRole, count: r.count }))
             : [],
         });
@@ -261,7 +270,7 @@ export async function getRosterCalendar(actor: Actor, rosterId: string): Promise
         const working = dayShifts.length > 0 ? hasNonClosed : def.working;
         plans.push({
           ...def,
-          requirements: showRequirements ? def.requirements : [],
+          requirements: admin || managedSiteIds.has(def.siteId) ? def.requirements : [],
           working,
           dayStatus: working ? "working" : "closed",
         });
@@ -384,6 +393,7 @@ export async function getRosterCalendar(actor: Actor, rosterId: string): Promise
     sites: allSites.map((s) => ({
       id: String(s._id),
       name: s.name,
+      active: s.active !== false,
       hours: (s.hours ?? []).map((h) => ({ day: h.day as DayNumber, open: h.open, close: h.close })),
       requirements: (s.requirements ?? []).map((r) => ({ day: r.day as DayNumber, role: r.role as JobRole, count: r.count })),
     })),
@@ -487,6 +497,8 @@ export async function saveRosterPlan(
     for (const p of plans) {
       const site = siteById.get(p.siteId);
       if (!site) throw new NotFoundError("Site");
+      // Never create plans or shift slots for inactive sites.
+      if (site.active === false) continue;
 
       const dayStatus: PlanDayStatus = p.dayStatus ?? (p.working ? "working" : "closed");
       const open = p.working ? (p.open ?? null) : null;
@@ -1092,10 +1104,10 @@ async function suggestPairingsWithGemini(cal: RosterCalendarView): Promise<Recor
     ].join("\n");
 
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: "application/json", temperature: 0.1 },

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { describeError } from "@/lib/errors";
-import { createStaff, importStaffCsv, updateStaff, type StaffInput } from "@/lib/services/staff";
+import { createStaff, importStaffCsv, updateStaff, updateStaffRoles, type StaffInput } from "@/lib/services/staff";
 import { requireApiActor } from "@/lib/session";
 import type { StaffFormValues } from "./form-values";
 
@@ -68,6 +68,23 @@ export async function saveStaffAction(_prev: StaffFormState, fd: FormData): Prom
   revalidatePath("/profile");
   revalidatePath("/");
   redirect("/staff?saved=1");
+}
+
+export async function updateStaffRolesAction(
+  staffId: string,
+  roles: string[],
+): Promise<{ ok?: boolean; roles?: string[]; error?: string }> {
+  try {
+    const actor = await requireApiActor();
+    const updated = await updateStaffRoles(actor, staffId, roles);
+    revalidatePath("/staff");
+    revalidatePath(`/staff/${staffId}`);
+    revalidatePath("/profile");
+    revalidatePath("/roster");
+    return { ok: true, roles: updated };
+  } catch (err) {
+    return { error: describeError(err).message };
+  }
 }
 
 export async function staffImportAction(csv: string, commit: boolean) {

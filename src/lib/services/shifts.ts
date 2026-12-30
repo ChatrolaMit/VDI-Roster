@@ -123,6 +123,9 @@ export async function saveShift(actor: Actor, input: ShiftInput, shiftId?: strin
 
     const before = shiftId ? await Shift.findById(shiftId).session(session).lean() : null;
     if (shiftId && !before) throw new NotFoundError("Shift");
+    if (site.active === false && (!before || String(before.siteId) !== data.siteId)) {
+      throw new UserError(`${site.name} is inactive. Reactivate it on Sites before scheduling shifts there.`);
+    }
 
     if (data.staffId) {
       await lockStaffForBooking(data.staffId, session);

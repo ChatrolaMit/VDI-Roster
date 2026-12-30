@@ -365,8 +365,12 @@ export async function copyToDraft(
         };
 
         const dow = ((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+        const hasConfiguredHours = (site.hours ?? []).length > 0;
         const siteOpen = (site.hours ?? []).some((h) => h.day === dow);
-        if (!siteOpen && status !== "closed") {
+        if (!hasConfiguredHours && status !== "closed") {
+          adjustments.push(`${where}: site has no opening hours configured yet; verify times.`);
+        }
+        if (hasConfiguredHours && !siteOpen && status !== "closed") {
           status = "closed";
           staffId = null;
           times = { start: null, end: null };

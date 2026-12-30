@@ -7,6 +7,7 @@ import { Roster, Shift, Site, Staff, StaffOnboarding } from "../models";
 import { assert, type Actor } from "../permissions";
 import { todayInMelbourne, utcToMelbourne } from "../time";
 import { audit } from "./audit";
+import { toOnboardingSummary, type OnboardingSummaryView } from "./onboarding";
 
 export type OwnProfileView = {
   id: string;
@@ -23,7 +24,7 @@ export type OwnProfileView = {
   usualDays: { day: number; start: string; end: string }[];
   assignedSites: { id: string; name: string; address: string }[];
   managedSites: { id: string; name: string; address: string }[];
-  onboarding: { status: "pending" | "submitted"; submittedAt: string | null } | null;
+  onboarding: OnboardingSummaryView | null;
   upcomingShifts: {
     id: string;
     localDate: string;
@@ -60,12 +61,7 @@ export async function getOwnProfile(actor: Actor): Promise<OwnProfileView> {
       ? Site.find({ _id: { $in: allSiteIds } }, { name: 1, address: 1 }).lean()
       : Promise.resolve([]),
     Roster.find({ status: "published" }, { _id: 1 }).lean(),
-    StaffOnboarding.findOne(
-      { staffId: staff._id },
-      { status: 1, submittedAt: 1 },
-    )
-      .sort({ createdAt: -1 })
-      .lean(),
+    StaffOnboarding.findOne({ staffId: staff._id }).sort({ createdAt: -1 }).lean(),
   ]);
 
   const pubRosterIds = pubRosters.map((r) => r._id);
@@ -116,12 +112,7 @@ export async function getOwnProfile(actor: Actor): Promise<OwnProfileView> {
     managedSites: (staff.managedSiteIds ?? [])
       .map((id) => siteById.get(String(id)))
       .filter((x): x is { id: string; name: string; address: string } => Boolean(x)),
-    onboarding: onboardingDoc
-      ? {
-          status: onboardingDoc.status,
-          submittedAt: onboardingDoc.submittedAt ? new Date(onboardingDoc.submittedAt).toISOString() : null,
-        }
-      : null,
+    onboarding: onboardingDoc ? toOnboardingSummary(onboardingDoc as unknown as Record<string, unknown>) : null,
     upcomingShifts: upcomingDocs.map((sh) => ({
       id: String(sh._id),
       localDate: sh.localDate,
@@ -147,7 +138,7 @@ export async function updateOwnProfileImage(actor: Actor, rawImage: string): Pro
     const updated = await Staff.findOneAndUpdate(
       { _id: actor.staffId, active: true },
       { $set: { image: cleanImage } },
-      { new: true, runValidators: true, session },
+      { returnDocument: "after", runValidators: true, session },
     ).lean();
     if (!updated) throw new NotFoundError("Profile");
 

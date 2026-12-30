@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { OnboardingSummaryCard } from "@/components/OnboardingSummaryCard";
 import { StaffAvatar } from "@/components/StaffAvatar";
 import { StaffImageField } from "@/components/StaffImageField";
 import { Alert, Badge, ButtonLink, Card, RoleTag } from "@/components/ui";
@@ -47,33 +48,38 @@ export function ProfileClient({ initial }: { initial: OwnProfileView }) {
       {status?.error && <Alert tone="bad">{status.error}</Alert>}
       {status?.ok && <Alert tone="ok">{status.ok}</Alert>}
 
-      <Card className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-4">
-          <StaffAvatar name={initial.name} image={image} size="xl" />
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-xl font-semibold text-brand-900">{initial.name}</h2>
-              <Badge tone={initial.active ? "ok" : "muted"}>{initial.active ? "Active" : "Inactive"}</Badge>
-              <Badge tone="info">{ACCESS_LABELS[initial.access]}</Badge>
+      <Card className="overflow-hidden p-0 sm:p-0">
+        <div className="h-16 bg-gradient-to-r from-brand-900 via-brand-800 to-[#0d739b]" />
+        <div className="flex flex-col gap-5 px-5 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-6">
+          <div className="-mt-10 flex flex-wrap items-end gap-4">
+            <div className="rounded-full bg-white p-1 shadow-md ring-1 ring-slate-200">
+              <StaffAvatar name={initial.name} image={image} size="xl" />
             </div>
-            <p className="text-sm text-slate-600">{initial.email}</p>
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {initial.roles.map((r) => (
-                <RoleTag key={r} role={r} full />
-              ))}
+            <div className="space-y-1 pb-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl font-bold tracking-tight text-brand-900">{initial.name}</h2>
+                <Badge tone={initial.active ? "ok" : "muted"}>{initial.active ? "Active" : "Inactive"}</Badge>
+                <Badge tone="info">{ACCESS_LABELS[initial.access]}</Badge>
+              </div>
+              <p className="text-sm text-slate-600">{initial.email}</p>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {initial.roles.map((r) => (
+                  <RoleTag key={r} role={r} full />
+                ))}
+              </div>
             </div>
           </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {initial.access !== "admin" ? (
-            <ButtonLink href="/availability" kind="secondary">
-              Update availability
-            </ButtonLink>
-          ) : (
-            <ButtonLink href={`/staff/${initial.id}`} kind="secondary">
-              Edit full staff record
-            </ButtonLink>
-          )}
+          <div className="flex flex-wrap gap-2 pb-1">
+            {initial.access !== "admin" ? (
+              <ButtonLink href="/availability" kind="secondary">
+                Update availability
+              </ButtonLink>
+            ) : (
+              <ButtonLink href={`/staff/${initial.id}`} kind="secondary">
+                Edit full staff record
+              </ButtonLink>
+            )}
+          </div>
         </div>
       </Card>
 
@@ -168,6 +174,8 @@ export function ProfileClient({ initial }: { initial: OwnProfileView }) {
           </ul>
         </Card>
       </div>
+
+      <OnboardingSummaryCard onboarding={initial.onboarding} />
 
       <Card className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

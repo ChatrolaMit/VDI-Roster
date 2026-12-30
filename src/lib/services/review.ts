@@ -1,7 +1,7 @@
 import { Types } from "mongoose";
 import { connectDb, withTransaction } from "../db";
 import { NotFoundError, UserError } from "../errors";
-import { Roster, Shift, Site, Staff } from "../models";
+import { Availability, EmailLog, LeaveRequest, Roster, Shift, Site, Staff, StaffOnboarding, SwapRequest } from "../models";
 import { assert, can, type Actor } from "../permissions";
 import { SITE_NAME_QUESTIONS, SUPPLIED_SITE_HOURS, hoursArray } from "../seed-data";
 import { dayOfWeek, shiftInstants, utcToMelbourne } from "../time";
@@ -249,6 +249,7 @@ export async function resolveUnconfirmed(
 
 export async function markNoteReviewed(actor: Actor, shiftId: string) {
   assert(can.editRoster(actor));
+  if (!Types.ObjectId.isValid(shiftId)) throw new NotFoundError("Shift");
   await connectDb();
   return withTransaction(async (session) => {
     const before = await Shift.findById(shiftId).session(session).lean();
@@ -261,6 +262,7 @@ export async function markNoteReviewed(actor: Actor, shiftId: string) {
 /** Two similar names are different people: stop asking. */
 export async function markDifferentPeople(actor: Actor, aId: string, bId: string) {
   assert(can.writeStaff(actor));
+  if (!Types.ObjectId.isValid(aId) || !Types.ObjectId.isValid(bId)) throw new NotFoundError("Staff member");
   await connectDb();
   return withTransaction(async (session) => {
     const a = await Staff.findById(aId).session(session).lean();
@@ -279,6 +281,7 @@ export async function markDifferentPeople(actor: Actor, aId: string, bId: string
 export async function mergePeople(actor: Actor, keepId: string, dropId: string) {
   assert(can.writeStaff(actor));
   if (keepId === dropId) throw new UserError("Choose two different people.");
+  if (!Types.ObjectId.isValid(keepId) || !Types.ObjectId.isValid(dropId)) throw new NotFoundError("Staff member");
   await connectDb();
   return withTransaction(async (session) => {
     const keep = await Staff.findById(keepId).session(session).lean();
@@ -293,12 +296,39 @@ export async function mergePeople(actor: Actor, keepId: string, dropId: string) 
     for (const r of new Set(shifts.map((s) => String(s.rosterId)))) {
       await markRosterEdited(session, r, shifts.filter((s) => String(s.rosterId) === r).map((s) => s._id));
     }
+
+    // Migrate related records so nothing is orphaned when merging duplicates.
+    await LeaveRequest.updateMany({ staffId: drop._id }, { $set: { staffId: keep._id } }, { session });
+    await SwapRequest.updateMany({ requesterId: drop._id }, { $set: { requesterId: keep._id } }, { session });
+    await SwapRequest.updateMany({ targetStaffId: drop._id }, { $set: { targetStaffId: keep._id } }, { session });
+    await EmailLog.updateMany({ staffId: drop._id }, { $set: { staffId: keep._id } }, { session });
+
+    const dropAvail = await Availability.find({ staffId: drop._id }).session(session).lean();
+    for (const a of dropAvail) {
+      const keepHasWeek = await Availability.exists({ staffId: keep._id, weekStart: a.weekStart }).session(session);
+      if (!keepHasWeek) {
+        await Availability.updateOne({ _id: a._id }, { $set: { staffId: keep._id } }, { session });
+      }
+    }
+
+    const keepHasOnboarding = await StaffOnboarding.exists({ staffId: keep._id }).session(session);
+    if (!keepHasOnboarding) {
+      await StaffOnboarding.updateMany({ staffId: drop._id }, { $set: { staffId: keep._id } }, { session });
+    }
+
     await Staff.updateOne(
       { _id: keep._id },
       { $addToSet: { siteIds: { $each: drop.siteIds }, roles: { $each: drop.roles } } },
       { session },
     );
-    if (drop.placeholderContact) {
+
+    const remainingRefs =
+      (await StaffOnboarding.countDocuments({ staffId: drop._id }).session(session)) +
+      (await LeaveRequest.countDocuments({ staffId: drop._id }).session(session)) +
+      (await SwapRequest.countDocuments({ $or: [{ requesterId: drop._id }, { targetStaffId: drop._id }] }).session(session)) +
+      (await Availability.countDocuments({ staffId: drop._id }).session(session));
+
+    if (drop.placeholderContact && remainingRefs === 0) {
       await Staff.deleteOne({ _id: drop._id }, { session });
     } else {
       await Staff.updateOne({ _id: drop._id }, { $set: { active: false }, $addToSet: { notSameAs: keep._id } }, { session });
@@ -315,6 +345,7 @@ export async function mergePeople(actor: Actor, keepId: string, dropId: string) 
 /** Answer a "is this the same site?" question. */
 export async function answerSiteQuestion(actor: Actor, existingId: string, suggested: string, same: boolean) {
   assert(can.writeSites(actor));
+  if (!Types.ObjectId.isValid(existingId)) throw new NotFoundError("Site");
   await connectDb();
   const q = SITE_NAME_QUESTIONS.find((x) => x.suggested === suggested);
   if (!q) throw new UserError("Unknown question.");

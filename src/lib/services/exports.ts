@@ -35,8 +35,8 @@ export async function versionToXlsx(v: VersionDetail): Promise<Buffer> {
   wb.creator = "VDI Roster";
   wb.created = new Date(v.publishedAt);
   const ws = wb.addWorksheet("Roster", { views: [{ state: "frozen", ySplit: 3 }] });
-  ws.addRow([`${v.name} – version ${v.version}`]).font = { bold: true, size: 14 };
-  ws.addRow([`${formatDate(v.startDate)} to ${formatDate(v.endDate)} · published ${formatDate(v.publishedAt.slice(0, 10))} by ${v.publishedByName}`]);
+  ws.addRow([safeCell(`${v.name} – version ${v.version}`)]).font = { bold: true, size: 14 };
+  ws.addRow([safeCell(`${formatDate(v.startDate)} to ${formatDate(v.endDate)} · published ${formatDate(v.publishedAt.slice(0, 10))} by ${v.publishedByName}`)]);
   ws.columns = [
     { key: "date", width: 12 },
     { key: "day", width: 6 },

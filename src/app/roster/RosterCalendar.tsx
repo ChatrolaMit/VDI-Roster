@@ -570,7 +570,7 @@ export function RosterCalendar({
                       <select value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} className={`${inputCls} mt-1`}>
                         {calendar.sites.map((s) => (
                           <option key={s.id} value={s.id}>
-                            {s.name}
+                            {s.name}{s.active ? "" : " (Inactive)"}
                           </option>
                         ))}
                         <option value="all">All branches (overview)</option>
@@ -950,11 +950,13 @@ export function RosterCalendar({
                 onChange={(e) => setEditing({ ...editing, siteId: e.target.value })}
                 className={inputCls}
               >
-                {calendar.sites.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
+                {calendar.sites
+                  .filter((s) => s.active || s.id === editing.siteId)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}{s.active ? "" : " (Inactive)"}
+                    </option>
+                  ))}
               </select>
             </Field>
             <Field label="Date">
@@ -1120,7 +1122,7 @@ export function RosterCalendar({
                     : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
               >
-                {s.name}
+                {s.name}{s.active ? "" : " (Inactive)"}
               </button>
             );
           })}

@@ -7,6 +7,7 @@ import { Roster, Shift, Site, Staff } from "../models";
 import { assert, can, type Actor } from "../permissions";
 import { formatDate, isHHMM, mondayOf, parseAnyDate, shiftInstants } from "../time";
 import { audit } from "./audit";
+import { assertNoRosterOverlap, rosterEnd } from "./roster-state";
 import { assertNoDoubleBooking, lockStaffForBooking } from "./shifts";
 
 export type RosterCsvRow = {
@@ -114,18 +115,25 @@ export async function importRosterCsv(
     const monday = mondayOf(r.localDate);
     weeks.set(monday, [...(weeks.get(monday) ?? []), r]);
   }
-  const existingRosters = await Roster.find({ startDate: { $in: [...weeks.keys()] } }, { startDate: 1 }).lean();
-  const existingStarts = new Set(existingRosters.map((r) => r.startDate));
+  const allRosters = await Roster.find({}, { name: 1, startDate: 1, weeks: 1 }).lean();
+  const overlapsAny = (startDate: string) => {
+    const end = rosterEnd(startDate, 1);
+    return allRosters.find((r) => r.startDate <= end && rosterEnd(r.startDate, r.weeks) >= startDate) ?? null;
+  };
   const rosters = [...weeks.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([startDate, list]) => ({
-      startDate,
-      name: `Week of ${formatDate(startDate)}`,
-      shifts: list.length,
-      exists: existingStarts.has(startDate),
-    }));
+    .map(([startDate, list]) => {
+      const clash = overlapsAny(startDate);
+      return {
+        startDate,
+        name: `Week of ${formatDate(startDate)}`,
+        shifts: list.length,
+        exists: Boolean(clash),
+        clashLabel: clash ? `"${clash.name}" (${formatDate(clash.startDate)}–${formatDate(rosterEnd(clash.startDate, clash.weeks))})` : "",
+      };
+    });
   for (const r of rosters) {
-    if (r.exists) problems.push({ line: 0, message: `A roster starting ${formatDate(r.startDate)} already exists. Delete it first or remove those rows.` });
+    if (r.exists) problems.push({ line: 0, message: `A roster covering ${formatDate(r.startDate)} already exists: ${r.clashLabel}. Delete it first or remove those rows.` });
   }
 
   const sites = await Site.find({}, { name: 1 }).lean();
@@ -145,7 +153,14 @@ export async function importRosterCsv(
   }
   const newStaff = [...newStaffMap.entries()].map(([name, roles]) => ({ name, roles: [...roles] }));
 
-  const summary: ImportSummary = { committed: false, problems, totals, rosters, newSites, newStaff };
+  const summary: ImportSummary = {
+    committed: false,
+    problems,
+    totals,
+    rosters: rosters.map(({ startDate, name, shifts, exists }) => ({ startDate, name, shifts, exists })),
+    newSites,
+    newStaff,
+  };
   if (!opts.commit || problems.length > 0) return summary;
 
   await withTransaction(async (session) => {
@@ -186,6 +201,7 @@ export async function importRosterCsv(
 
     // Rosters and shifts
     for (const r of rosters) {
+      await assertNoRosterOverlap(r.startDate, 1, session);
       const [roster] = await Roster.create(
         [{ name: r.name, startDate: r.startDate, weeks: 1, status: "draft", source: opts.source ?? "CSV import", createdBy: actor.staffId }],
         { session },

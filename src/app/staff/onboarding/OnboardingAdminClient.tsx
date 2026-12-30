@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { OnboardingAdminEditor } from "@/components/OnboardingAdminEditor";
 import { Alert, Badge, Button, Card, Field, RoleTag, inputCls } from "@/components/ui";
 import { EMPLOYMENT_LABELS, EMPLOYMENT_TYPES, JOB_ROLES, type EmploymentType, type JobRole } from "@/lib/constants";
 import type { OnboardingAdminRow, OnboardingSensitiveAdminView } from "@/lib/services/onboarding";
@@ -26,6 +27,7 @@ export function OnboardingAdminClient({
   const [result, setResult] = useState<OnboardingInviteActionState | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [selectedDetail, setSelectedDetail] = useState<OnboardingSensitiveAdminView | null>(null);
+  const [editingDetail, setEditingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
@@ -52,6 +54,14 @@ export function OnboardingAdminClient({
   };
 
   const resend = (row: OnboardingAdminRow) => {
+    if (
+      row.status === "submitted" &&
+      !window.confirm(
+        `${row.fullName || row.email} has already submitted their onboarding form.\n\nResending will create a fresh link, re-open their non-sensitive answers for editing, and set their status back to pending. Continue?`,
+      )
+    ) {
+      return;
+    }
     start(async () => {
       const res = await sendOnboardingInviteAction({
         email: row.email,
@@ -64,8 +74,9 @@ export function OnboardingAdminClient({
     });
   };
 
-  const openDetail = (id: string) => {
+  const openDetail = (id: string, editMode = false) => {
     setDetailError(null);
+    setEditingDetail(editMode);
     start(async () => {
       const res = await revealOnboardingAction(id);
       if (res.error) setDetailError(res.error);
@@ -190,11 +201,54 @@ export function OnboardingAdminClient({
                 Sensitive payroll fields (TFN, BSB, Account Number) are encrypted at rest and decrypted for Admin review.
               </p>
             </div>
-            <Button kind="secondary" onClick={() => setSelectedDetail(null)}>
-              Close details
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button kind="secondary" onClick={() => setEditingDetail((v) => !v)}>
+                {editingDetail ? "View details" : "Edit details"}
+              </Button>
+              <Button
+                kind="secondary"
+                onClick={() => {
+                  setEditingDetail(false);
+                  setSelectedDetail(null);
+                }}
+              >
+                Close details
+              </Button>
+            </div>
           </div>
-          <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          {editingDetail ? (
+            <OnboardingAdminEditor
+              staffId={selectedDetail.staffId}
+              initial={{
+                fullName: selectedDetail.fullName,
+                email: selectedDetail.email,
+                phone: selectedDetail.phone,
+                dateOfBirth: selectedDetail.dateOfBirth,
+                currentAddress: selectedDetail.currentAddress,
+                emergencyContactName: selectedDetail.emergencyContactName,
+                emergencyContactRelation: selectedDetail.emergencyContactRelation,
+                emergencyContactPhone: selectedDetail.emergencyContactPhone,
+                hasTfn: selectedDetail.hasTfn,
+                tfnMasked: selectedDetail.tfnMasked,
+                superFundName: selectedDetail.superFundName,
+                superMemberNumber: selectedDetail.superMemberNumber,
+                bankName: selectedDetail.bankName,
+                bankAccountName: selectedDetail.bankAccountName,
+                hasBankDetails: selectedDetail.hasBankDetails,
+                bsbMasked: selectedDetail.bsbMasked,
+                bankAccountMasked: selectedDetail.bankAccountMasked,
+                visaOrWorkRights: selectedDetail.visaOrWorkRights,
+                additionalInfo: selectedDetail.additionalInfo,
+                status: selectedDetail.status,
+              }}
+              onSaved={() => {
+                setEditingDetail(false);
+                openDetail(selectedDetail.id, false);
+              }}
+              onCancel={() => setEditingDetail(false)}
+            />
+          ) : (
+            <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
             <div>
               <dt className="text-xs text-slate-500">Full Name</dt>
               <dd className="font-medium">{selectedDetail.fullName || "—"}</dd>
@@ -283,6 +337,7 @@ export function OnboardingAdminClient({
               </div>
             )}
           </dl>
+          )}
         </Card>
       )}
 
@@ -343,16 +398,14 @@ export function OnboardingAdminClient({
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <div className="flex justify-end gap-2">
-                        {r.status === "submitted" && (
-                          <Button
-                            kind="secondary"
-                            className="min-h-8 px-2.5 py-1 text-xs"
-                            disabled={pending}
-                            onClick={() => openDetail(r.id)}
-                          >
-                            View details
-                          </Button>
-                        )}
+                        <Button
+                          kind="secondary"
+                          className="min-h-8 px-2.5 py-1 text-xs"
+                          disabled={pending}
+                          onClick={() => openDetail(r.id, false)}
+                        >
+                          View / edit
+                        </Button>
                         <Button
                           kind="secondary"
                           className="min-h-8 px-2.5 py-1 text-xs"

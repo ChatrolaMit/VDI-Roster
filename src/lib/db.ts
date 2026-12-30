@@ -9,9 +9,9 @@ mongoose.set("strictQuery", true);
 // Unknown fields are rejected rather than silently dropped.
 mongoose.set("strict", "throw");
 
-type Cache = { promise: Promise<typeof mongoose> | null };
+type Cache = { promise: Promise<typeof mongoose> | null; uri: string | null; dbName: string | null };
 const globalCache = globalThis as unknown as { __vdiMongo?: Cache };
-const cache: Cache = globalCache.__vdiMongo ?? { promise: null };
+const cache: Cache = globalCache.__vdiMongo ?? { promise: null, uri: null, dbName: null };
 globalCache.__vdiMongo = cache;
 
 export function databaseName(): string {
@@ -21,18 +21,32 @@ export function databaseName(): string {
 }
 
 export async function connectDb(): Promise<typeof mongoose> {
-  if (mongoose.connection.readyState === 1) return mongoose;
+  const uri = process.env.MONGODB_URI;
+  const dbName = process.env.MONGODB_DB;
+
+  if (mongoose.connection.readyState === 1) {
+    // Only reconnect if env vars are explicitly set and differ (e.g. dev .env.local hot reload).
+    if ((!uri || cache.uri === uri) && (!dbName || cache.dbName === dbName)) {
+      return mongoose;
+    }
+    cache.promise = null;
+    await mongoose.disconnect().catch(() => undefined);
+  }
   if (!cache.promise) {
-    const uri = process.env.MONGODB_URI;
     if (!uri) throw new Error("MONGODB_URI is not set in .env.local");
+    const targetDb = databaseName();
+    cache.uri = uri;
+    cache.dbName = targetDb;
     cache.promise = mongoose
       .connect(uri, {
-        dbName: databaseName(),
+        dbName: targetDb,
         autoIndex: process.env.NODE_ENV !== "production",
         serverSelectionTimeoutMS: 10_000,
       })
       .catch((err) => {
         cache.promise = null;
+        cache.uri = null;
+        cache.dbName = null;
         throw err;
       });
   }
@@ -41,12 +55,16 @@ export async function connectDb(): Promise<typeof mongoose> {
 
 /** Test helper: connect to an explicit URI (in-memory server). */
 export async function connectTestDb(uri: string, dbName: string) {
+  cache.uri = uri;
+  cache.dbName = dbName;
   cache.promise = mongoose.connect(uri, { dbName, autoIndex: true });
   return cache.promise;
 }
 
 export async function disconnectDb() {
   cache.promise = null;
+  cache.uri = null;
+  cache.dbName = null;
   await mongoose.disconnect();
 }
 

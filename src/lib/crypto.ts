@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { UserError } from "./errors";
 
 /**
  * Encryption helpers for sensitive onboarding payroll fields (TFN, BSB, bank account)
@@ -33,9 +34,13 @@ export function decryptSecret(payload: string): string {
   if (!payload) return "";
   const [ivStr, tagStr, dataStr] = payload.split(".");
   if (!ivStr || !tagStr || !dataStr) return "";
-  const decipher = createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(ivStr, "base64url"));
-  decipher.setAuthTag(Buffer.from(tagStr, "base64url"));
-  return Buffer.concat([decipher.update(Buffer.from(dataStr, "base64url")), decipher.final()]).toString("utf8");
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(ivStr, "base64url"));
+    decipher.setAuthTag(Buffer.from(tagStr, "base64url"));
+    return Buffer.concat([decipher.update(Buffer.from(dataStr, "base64url")), decipher.final()]).toString("utf8");
+  } catch {
+    throw new UserError("Could not decrypt saved payroll details. Check that ONBOARDING_SECRET / AUTH_SECRET matches the key used when they were saved.");
+  }
 }
 
 export function maskTail(value: string, visible = 3): string {

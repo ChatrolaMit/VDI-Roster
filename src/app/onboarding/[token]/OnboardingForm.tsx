@@ -31,7 +31,7 @@ export function OnboardingForm({
   const [dateOfBirth, setDateOfBirth] = useState(initial.dateOfBirth);
   const [phone, setPhone] = useState(initial.phone);
   const [image, setImage] = useState(initial.image);
-  const [email, setEmail] = useState(initial.email);
+  const [email] = useState(initial.email);
   const [currentAddress, setCurrentAddress] = useState(initial.currentAddress);
   const [emergencyContactName, setEmergencyContactName] = useState(initial.emergencyContactName);
   const [emergencyContactRelation, setEmergencyContactRelation] = useState(initial.emergencyContactRelation);
@@ -173,13 +173,12 @@ export function OnboardingForm({
             className={inputCls}
           />
         </Field>
-        <Field label="Email Address *">
+        <Field label="Email Address" hint="Managed by admin — ask your manager if this email needs changing.">
           <input
-            required
+            readOnly
             type="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className={inputCls}
+            className={`${inputCls} bg-slate-50 text-slate-600`}
           />
         </Field>
         <div className="sm:col-span-2">

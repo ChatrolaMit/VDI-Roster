@@ -366,8 +366,13 @@ export async function saveAvailability(actor: Actor, input: z.input<typeof avail
     if (!staff.active) throw new UserError("Inactive staff members cannot submit availability.");
 
     const existing = await Availability.findOne({ staffId: staff._id, weekStart: data.weekStart }).session(session).lean();
-    if (!isAdmin(actor) && existing && (existing.approvedAt || (await isWeekRosterLocked(data.weekStart, session)))) {
-      throw new UserError("Your availability has already been approved and locked for this week. Contact your manager if anything urgent changes.");
+    if (!isAdmin(actor)) {
+      if (existing?.approvedAt) {
+        throw new UserError("Your availability has already been approved and locked for this week. Contact your manager if anything urgent changes.");
+      }
+      if (await isWeekRosterLocked(data.weekStart, session)) {
+        throw new UserError("Availability is locked for this week because the roster has been approved or published. Contact your manager if anything urgent changes.");
+      }
     }
 
     await Availability.updateOne(
@@ -406,8 +411,13 @@ export async function clearAvailability(actor: Actor, staffId: string, weekStart
     const staff = await Staff.findById(staffId, { name: 1 }).session(session).lean();
     if (!staff) throw new NotFoundError("Staff member");
     const existing = await Availability.findOne({ staffId: staff._id, weekStart }).session(session).lean();
-    if (!isAdmin(actor) && existing && (existing.approvedAt || (await isWeekRosterLocked(weekStart, session)))) {
-      throw new UserError("Your availability has already been approved and locked for this week. Contact your manager if anything urgent changes.");
+    if (!isAdmin(actor)) {
+      if (existing?.approvedAt) {
+        throw new UserError("Your availability has already been approved and locked for this week. Contact your manager if anything urgent changes.");
+      }
+      if (await isWeekRosterLocked(weekStart, session)) {
+        throw new UserError("Availability is locked for this week because the roster has been approved or published. Contact your manager if anything urgent changes.");
+      }
     }
     await Availability.deleteOne({ staffId: staff._id, weekStart }, { session });
     await audit(
